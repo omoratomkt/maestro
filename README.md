@@ -52,7 +52,7 @@ Funções com JWT usam o RLS do próprio usuário como autorização antes de ag
 |---|---|---|
 | WhatsApp — Evolution API | sim | sim (`MESSAGES_UPSERT`/`UPDATE`) |
 | WhatsApp — Meta Cloud API | sim (texto; fora de 24h exige template) | sim |
-| Email — caixa própria (`email_caixa`) | SMTP para enviar, sempre com aprovação, um a cada 10 min no mínimo, 5 por dia até o operador subir o limite; respostas no mesmo fio. Tem preferência sobre o Instantly | sim (IMAP lido pelo `agent-loop`, com devoluções indo para a supressão) |
+| Email — caixa própria (`email_caixa`) | SMTP para enviar, sempre com aprovação, um a cada 10 min no mínimo, 5 por dia até o operador subir o limite; respostas no mesmo fio. Tem preferência sobre o Instantly | sim (IMAP lido pelo `agent-loop`, com devoluções indo para a supressão ([detalhes](EMAIL_CAIXA.md)) |
 | Email — Instantly | 1º email via lead na campanha (corpo `{{personalization}}`); respostas via `/emails/reply` | sim (`reply_received`) |
 | LinkedIn (Expandi/Dripify) | **não**: sem envio avulso por API | sim (formato genérico) |
 | Instagram DM | só **responder** a quem escreveu (IGSID, janela de 24 h) | sim (o @ é resolvido pela Graph API) |

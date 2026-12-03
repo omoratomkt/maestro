@@ -49,6 +49,8 @@ Deno.serve(async (req) => {
 
   // 0a) Caixa de email própria: traz as respostas e as devoluções (não há webhook). Como acima, não depende da IA.
   report.caixa = await lerCaixas(sb, { temTempo: () => Date.now() - started < TEMPO_LEITURA_CAIXA_MS }).catch((e) => ({ erro: errMessage(e) }))
+  // Falha de leitura entra nos erros da rodada: aparece em Setup → Visão geral e, se persistir, o vigia avisa.
+  for (const erro of report.caixa.erros ?? [report.caixa.erro]) if (erro) report.erros.push({ etapa: 'caixa', erro })
 
   // 1) Expirar pendentes vencidas
   const { data: expiradas } = await sb
@@ -193,6 +195,7 @@ Deno.serve(async (req) => {
         enriquecidos: report.enriquecidos.length,
         enviadas: report.enviadas.filter((e: any) => e.ok).length,
         decisoes: report.decisoes.length,
+        caixa: report.caixa,
         erros: report.erros.slice(0, 20),
       },
     })
