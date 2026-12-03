@@ -6,11 +6,14 @@
 //   4. esgotadas as tentativas o evento vira "falhou" e o operador é avisado por email: nenhuma mensagem some em silêncio.
 import { notificar } from './notify.ts'
 import { processarEvento, type CanalDeEvento } from './processadores.ts'
+import { FalhaRelay } from './relay.ts'
 import { errMessage, type SB } from './util.ts'
 
 export const MAX_TENTATIVAS = 5
+/** O repasse ao CRM (relay) tenta por dias: espera de no máximo 1 hora entre tentativas, até este total (o evento some do banco em 7 dias). */
+export const MAX_TENTATIVAS_RELAY = 100
 /** Espera antes da tentativa seguinte, em minutos, conforme as tentativas já feitas (1ª falha → 5 min, 2ª → 15, ...). */
-export const esperaMinutos = (tentativasFeitas: number) => 5 * 3 ** Math.max(0, tentativasFeitas - 1)
+export const esperaMinutos = (tentativasFeitas: number, teto = Infinity) => Math.min(5 * 3 ** Math.max(0, tentativasFeitas - 1), teto)
 
 export interface EventoRecebido {
   id: string
@@ -18,6 +21,8 @@ export interface EventoRecebido {
   canal: CanalDeEvento
   corpo_bruto: string | null
   tentativas: number
+  /** Quantas tentativas este evento aceita (o relay aceita mais). */
+  max_tentativas?: number
 }
 
 /** Grava o evento antes de processar. Lança se não gravar: o webhook deve responder erro (o provedor reenvia). */
@@ -38,14 +43,17 @@ export async function executarEvento(sb: SB, ev: EventoRecebido, opts: { retomar
       .eq('id', ev.id)
     return 'processado'
   } catch (e) {
-    const esgotou = tentativas >= MAX_TENTATIVAS
+    const relay = e instanceof FalhaRelay
+    const max = relay ? MAX_TENTATIVAS_RELAY : (ev.max_tentativas ?? MAX_TENTATIVAS)
+    const esgotou = tentativas >= max
     await sb
       .from('eventos_recebidos')
       .update({
         status: esgotou ? 'falhou' : 'erro',
         erro: errMessage(e).slice(0, 500),
         tentativas,
-        proxima_tentativa_em: new Date(Date.now() + esperaMinutos(tentativas) * 60e3).toISOString(),
+        max_tentativas: max,
+        proxima_tentativa_em: new Date(Date.now() + esperaMinutos(tentativas, relay ? 60 : Infinity) * 60e3).toISOString(),
       })
       .eq('id', ev.id)
     if (esgotou) await avisarFalha(sb, ev.workspace_id, ev.id)
@@ -77,12 +85,12 @@ export async function reprocessarEventos(sb: SB, opcoes: { limite?: number; temT
   const agora = () => new Date().toISOString()
   const temTempo = opcoes.temTempo ?? (() => true)
 
-  // Parados depois de esgotar as tentativas (por exemplo, a função caiu em todas): viram "falhou" e o operador é avisado.
+  // Parados no teto de tentativas de qualquer tipo (por exemplo, a função caiu em todas): viram "falhou" e o operador é avisado.
   const { data: esgotados } = await sb
     .from('eventos_recebidos')
     .update({ status: 'falhou', erro: 'Esgotou as tentativas sem concluir' })
     .in('status', ['pendente', 'erro'])
-    .gte('tentativas', MAX_TENTATIVAS)
+    .gte('tentativas', MAX_TENTATIVAS_RELAY)
     .lte('proxima_tentativa_em', agora())
     .select('id, workspace_id')
   for (const e of esgotados ?? []) {
@@ -92,15 +100,22 @@ export async function reprocessarEventos(sb: SB, opcoes: { limite?: number; temT
 
   const { data: fila } = await sb
     .from('eventos_recebidos')
-    .select('id, workspace_id, canal, corpo_bruto, tentativas, proxima_tentativa_em')
+    .select('id, workspace_id, canal, corpo_bruto, tentativas, max_tentativas, proxima_tentativa_em')
     .in('status', ['pendente', 'erro'])
-    .lt('tentativas', MAX_TENTATIVAS)
+    .lt('tentativas', MAX_TENTATIVAS_RELAY)
     .lte('proxima_tentativa_em', agora())
     .order('recebido_em')
     .limit(opcoes.limite ?? 20)
 
   for (const ev of fila ?? []) {
     if (!temTempo()) break
+    // Já gastou as tentativas que este tipo de evento aceita (o relay aceita mais que o processamento normal).
+    if (ev.tentativas >= (ev.max_tentativas ?? MAX_TENTATIVAS)) {
+      await sb.from('eventos_recebidos').update({ status: 'falhou', erro: 'Esgotou as tentativas sem concluir' }).eq('id', ev.id)
+      rel.falharam++
+      await avisarFalha(sb, ev.workspace_id, ev.id)
+      continue
+    }
     // Reserva a tentativa antes de rodar (a conta já considera esta; se a função cair no meio, a próxima rodada não repete na hora).
     const tentativas = ev.tentativas + 1
     const { data: reservado } = await sb

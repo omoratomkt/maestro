@@ -99,6 +99,9 @@ const SECOES_AJUDA: Secao[] = [
           <>
             <b>Aguarda humano:</b> o agente não propõe nada (a pessoa pediu ligação ou proposta, ou perguntou algo que ele não sabe). Responda você.
           </>,
+          <>
+            <b>Responder por aqui:</b> abaixo da conversa há um campo para escrever ao lead. Ao enviar, <b>a IA fica pausada nesse lead</b> (sem resposta nem follow-up) até você clicar em &quot;Devolver à IA&quot;. A mensagem segue as mesmas regras de todo envio: lista de supressão, horário comercial e limite do dia. Quando o lead pede para falar com uma pessoa, ou manda áudio, imagem ou documento, a IA também para sozinha até você devolver.
+          </>,
         ]}
       />
     ),
@@ -109,7 +112,7 @@ const SECOES_AJUDA: Secao[] = [
       <Lista
         itens={[
           <>
-            Etapas: <b>novo → em contato → engajado → qualificado → agendado → convertido</b> (e descartado ou pausado). Arraste o cartão para mudar de etapa. O Maestro também muda sozinho conforme a conversa.
+            Etapas: <b>novo → em contato → engajado → qualificado → agendado → convertido</b> (e perdido, descartado ou pausado). Arraste o cartão para mudar de etapa. O Maestro também muda sozinho conforme a conversa. <b>Perdido</b> e <b>convertido</b> vêm do CRM: perdido não recebe abordagem, mas o agente responde se o lead escrever; convertido (fechado) sai do Maestro.
           </>,
           <>
             Clique em um prospect: conversa completa em todos os canais, <b>como o score foi calculado</b>, o resumo do lead e a situação da reunião (marque como realizada ou não compareceu).

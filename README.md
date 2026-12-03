@@ -36,13 +36,15 @@ Cada chamada à IA grava tokens e custo em `custos_uso` (alimenta "custo por lea
 | `action-execute` | JWT do usuário (RLS) | Envia uma ação aprovada pelo canal certo. |
 | `prospect-enrich` | JWT do usuário (RLS) | Enriquece e pontua um prospect. |
 | `prospect-qualify` | JWT do usuário (RLS) | Verifica os critérios obrigatórios da campanha. |
-| `generate-briefing` | JWT do usuário (RLS) | Briefing do lead + aviso ao CRM. |
+| `generate-briefing` | JWT do usuário (RLS) | Briefing do lead + entrega ao CRM (fila com reenvio). |
 | `source-search` | JWT do usuário (RLS) | Busca prospects nas fontes da campanha (Google Places, Apollo, Instagram e LinkedIn via Apify). Roda ao lançar a campanha, no botão "Buscar agora" e 1x por dia pelo `agent-loop`. |
 | `admin-users` | JWT de super_admin | Lista, convida (email), troca o papel e remove usuários de um workspace. |
 | `webhook-calcom` | `?ws=` + assinatura HMAC | Reflete agendamentos do Cal.com no lead e no pipeline (criado, remarcado, cancelado). |
+| `mensagem-enviar` | JWT do usuário (RLS) | Caixa de Entrada: envia uma mensagem escrita por uma pessoa (mesmas regras de todo envio), assume a conversa (a IA pausa no lead) ou a devolve à IA. |
+| `webhook-crm` | `?ws=` + assinatura HMAC (`X-Timestamp`, `X-Assinatura`) | Avisos do morato-crm: lead fechado, perdido, reaberto, contato descadastrado, teste. |
 | `webhook-lead` | `?ws=&token=` | Fonte "inbound": formulários e automações (Zapier/Make) criam prospects. |
 | `health-check` | `x-cron-secret` | Vigia: responde 503 se o agent-loop parou, falha em série ou há envios travados. O workflow `watchdog` o chama a cada 30 min e o GitHub avisa por email quando falha. |
-| `webhook-whatsapp` / `-email` / `-linkedin` / `-instagram` | `?ws=<workspace>&token=<webhook_secret>` | Recebem respostas dos canais. |
+| `webhook-whatsapp` / `-email` / `-linkedin` / `-instagram` | `?ws=<workspace>&token=<webhook_secret>` | Recebem respostas dos canais. Cada evento é gravado antes de ser processado (`eventos_recebidos`) e reprocessado pelo `agent-loop` se falhar. No WhatsApp, com a integração do CRM pronta, o que não é conversa do Maestro é repassado ao CRM, intacto. |
 
 Funções com JWT usam o RLS do próprio usuário como autorização antes de agir com `service_role`.
 

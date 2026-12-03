@@ -4,9 +4,12 @@
 // URL a cadastrar no Cal.com (Settings → Developer → Webhooks), eventos BOOKING_CREATED, BOOKING_RESCHEDULED e BOOKING_CANCELLED:
 //   https://<projeto>.supabase.co/functions/v1/webhook-calcom?ws=<workspace_id>
 // Segredo: o mesmo `webhook_secret` da integração calcom, informado no campo "Secret" do webhook (assinatura HMAC SHA-256 em x-cal-signature-256).
-// O prospect é identificado pelo email do participante.
+// O prospect é identificado pelo email do participante e, se não achar, pelo telefone (campo de telefone do evento; o link que o agente envia já vai preenchido).
+// Os leads já entregues ao CRM têm a reunião atualizada lá (marcada, alterada, cancelada).
 import { generateBriefing } from '../_shared/briefing.ts'
+import { sincronizarLead } from '../_shared/crm.ts'
 import { notificar } from '../_shared/notify.ts'
+import { telefoneCanonico } from '../_shared/telefone.ts'
 import { corsHeaders, errMessage, json, serviceClient, timingSafeEqual, type SB } from '../_shared/util.ts'
 import { decifrarConfig } from '../_shared/crypto.ts'
 import { upsertEstado } from '../_shared/agent.ts'
@@ -19,6 +22,12 @@ async function hmac(secret: string, payload: string): Promise<{ hex: string; b64
 
 const quando = (iso: string) => new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Sao_Paulo' }).format(new Date(iso)) + ' (Brasília)'
 
+/** Telefones do participante, onde o Cal.com os coloca conforme a configuração do tipo de evento. */
+function telefonesDoParticipante(p: any): string[] {
+  const candidatos = [...(p.attendees ?? []).map((a: any) => a.phoneNumber), p.responses?.attendeePhoneNumber?.value, p.responses?.phone?.value, p.responses?.telefone?.value, p.smsReminderNumber]
+  return candidatos.filter((v) => typeof v === 'string' && v.trim()) as string[]
+}
+
 async function aplicar(sb: SB, ws: string, evento: string, p: any) {
   const emails: string[] = (p.attendees ?? []).map((a: any) => String(a.email ?? '').toLowerCase()).filter(Boolean)
   let prospect: any = null
@@ -29,7 +38,18 @@ async function aplicar(sb: SB, ws: string, evento: string, p: any) {
       break
     }
   }
-  if (!prospect) return { ignorado: 'nenhum prospect com o email do participante' }
+  if (!prospect) {
+    for (const tel of telefonesDoParticipante(p)) {
+      const canonico = telefoneCanonico(tel)
+      if (!canonico) continue
+      const { data } = await sb.from('prospects').select('*').eq('workspace_id', ws).eq('whatsapp_normalizado', canonico).order('ultima_interacao_em', { ascending: false, nullsFirst: false }).limit(1)
+      if (data?.[0]) {
+        prospect = data[0]
+        break
+      }
+    }
+  }
+  if (!prospect) return { ignorado: 'nenhum prospect com o email ou o telefone do participante' }
   const agora = new Date().toISOString()
 
   // Garante a linha do lead (agendou direto, sem passar pela qualificação em conversa).
@@ -52,21 +72,24 @@ async function aplicar(sb: SB, ws: string, evento: string, p: any) {
     if (prospect.fonte !== 'demo') {
       await notificar(sb, ws, { tipo: 'reuniao_cancelada', chave: `${prospect.id}:${p.uid}`, assunto: `Reunião cancelada: ${prospect.nome_empresa}`, titulo: `${prospect.nome_empresa} cancelou a reunião`, linhas: [`Era para ${quando(p.startTime)}.`, 'O agente vai propor um novo horário.'], link: '/pipeline' })
     }
-    return { prospect_id: prospect.id, status_reuniao: 'cancelada' }
+    const crm = await sincronizarLead(sb, prospect.id, 'reuniao', { reuniao: 'cancelada' })
+    return { prospect_id: prospect.id, status_reuniao: 'cancelada', crm }
   }
 
   await sb
     .from('leads_qualificados')
     .update({ status_reuniao: 'agendada', reuniao_em: p.startTime, calcom_booking_id: p.uid, proximo_passo: 'Reunião agendada', atualizado_em: agora })
     .eq('id', lead.id)
-  await sb.from('prospects').update({ status: 'agendado', atualizado_em: agora }).eq('id', prospect.id)
+  // Cliente já fechado no CRM (convertido) não volta para o funil do Maestro por causa de uma reserva.
+  if (prospect.status !== 'convertido') await sb.from('prospects').update({ status: 'agendado', atualizado_em: agora }).eq('id', prospect.id)
   // Reunião marcada: propostas abertas ficam obsoletas e o agente espera.
   await sb.from('fila_acoes').update({ status: 'cancelada' }).eq('prospect_id', prospect.id).eq('status', 'pendente')
   await upsertEstado(sb, prospect.id, { aguardando: 'nenhum', proxima_acao_em: null })
   if (prospect.fonte !== 'demo') {
     await notificar(sb, ws, { tipo: 'reuniao_agendada', chave: `${prospect.id}:${p.uid}`, assunto: `Reunião marcada: ${prospect.nome_empresa}`, titulo: evento === 'BOOKING_RESCHEDULED' ? `${prospect.nome_empresa} remarcou a reunião` : `${prospect.nome_empresa} marcou uma reunião`, linhas: [`Quando: ${quando(p.startTime)}`, `Com: ${prospect.nome_contato ?? prospect.nome_empresa}`], link: '/pipeline' })
   }
-  return { prospect_id: prospect.id, status_reuniao: 'agendada', reuniao_em: p.startTime }
+  const crm = await sincronizarLead(sb, prospect.id, 'reuniao', { reuniao: evento === 'BOOKING_RESCHEDULED' ? 'alterada' : 'marcada' })
+  return { prospect_id: prospect.id, status_reuniao: 'agendada', reuniao_em: p.startTime, crm }
 }
 
 Deno.serve(async (req) => {

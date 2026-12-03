@@ -47,6 +47,8 @@ INSERT INTO agente_prompts (workspace_id, papel, instrucoes) VALUES
 INSERT INTO eventos_recebidos (workspace_id, canal, corpo_bruto) VALUES
   ('a0000000-0000-0000-0000-00000000000a', 'whatsapp', '{"a":1}'), ('b0000000-0000-0000-0000-00000000000b', 'whatsapp', '{"b":1}');
 UPDATE prospects SET whatsapp = '(11) 8765-4321' WHERE id = 'a0000000-0000-0000-0000-0000000000fa';
+INSERT INTO crm_sincronizacao (workspace_id, funcao, chave, payload, payload_hash) VALUES
+  ('a0000000-0000-0000-0000-00000000000a', 'lead', 'a0000000-0000-0000-0000-0000000000fa', '{"nome":"A"}', 'h'), ('b0000000-0000-0000-0000-00000000000b', 'lead', 'b0000000-0000-0000-0000-0000000000fb', '{"nome":"B"}', 'h');
 
 CREATE TEMP TABLE _rls (ordem SERIAL, quem TEXT, teste TEXT, esperado TEXT, obtido TEXT, ok BOOLEAN);
 GRANT ALL ON _rls TO authenticated, anon;
@@ -123,6 +125,12 @@ BEGIN
   r := r || jsonb_build_object('quem','operador A','teste','não lê eventos_recebidos (só as funções), nem os do próprio workspace','esperado','0 linhas','obtido',CASE WHEN falhou THEN 'sem permissão' ELSE n::text END,'ok',(falhou OR n = 0));
   falhou := false; BEGIN INSERT INTO eventos_recebidos (workspace_id, canal, corpo_bruto) VALUES (WA, 'whatsapp', '{}'); EXCEPTION WHEN OTHERS THEN falhou := true; END;
   r := r || jsonb_build_object('quem','operador A','teste','operador não grava eventos_recebidos','esperado','erro','obtido',CASE WHEN falhou THEN 'erro' ELSE 'passou' END,'ok',falhou);
+  falhou := false; n := 0; BEGIN SELECT count(*) INTO n FROM crm_sincronizacao; EXCEPTION WHEN insufficient_privilege THEN falhou := true; END;
+  r := r || jsonb_build_object('quem','operador A','teste','não lê crm_sincronizacao (só as funções), nem a do próprio workspace','esperado','0 linhas','obtido',CASE WHEN falhou THEN 'sem permissão' ELSE n::text END,'ok',(falhou OR n = 0));
+  falhou := false; BEGIN INSERT INTO crm_sincronizacao (workspace_id, funcao, chave, payload, payload_hash) VALUES (WA, 'lead', 'x', '{}', 'h'); EXCEPTION WHEN OTHERS THEN falhou := true; END;
+  r := r || jsonb_build_object('quem','operador A','teste','operador não grava crm_sincronizacao','esperado','erro','obtido',CASE WHEN falhou THEN 'erro' ELSE 'passou' END,'ok',falhou);
+  falhou := false; BEGIN UPDATE prospect_estado SET pausa_humano = true WHERE prospect_id = PB; GET DIAGNOSTICS n = ROW_COUNT; falhou := (n = 0); EXCEPTION WHEN OTHERS THEN falhou := true; END;
+  r := r || jsonb_build_object('quem','operador A','teste','não pausa a IA em um lead de outro workspace','esperado','0 linhas','obtido',CASE WHEN falhou THEN 'bloqueado' ELSE 'passou' END,'ok',falhou);
 
   ------------------------------------------------------------------ operador do workspace B
   EXECUTE 'RESET ROLE'; EXECUTE 'SET LOCAL ROLE authenticated';
@@ -139,6 +147,8 @@ BEGIN
   SELECT count(*) INTO n FROM agente_prompt_versoes WHERE workspace_id = WA; r := r || jsonb_build_object('quem','operador B','teste','não vê as versões de prompt de A','esperado','0','obtido',n::text,'ok',n = 0);
   falhou := false; n := 0; BEGIN SELECT count(*) INTO n FROM eventos_recebidos WHERE workspace_id = WA; EXCEPTION WHEN insufficient_privilege THEN falhou := true; END;
   r := r || jsonb_build_object('quem','operador B','teste','não vê os eventos recebidos de A','esperado','0 linhas','obtido',CASE WHEN falhou THEN 'sem permissão' ELSE n::text END,'ok',(falhou OR n = 0));
+  falhou := false; n := 0; BEGIN SELECT count(*) INTO n FROM crm_sincronizacao WHERE workspace_id = WA; EXCEPTION WHEN insufficient_privilege THEN falhou := true; END;
+  r := r || jsonb_build_object('quem','operador B','teste','não vê a fila de saída para o CRM de A','esperado','0 linhas','obtido',CASE WHEN falhou THEN 'sem permissão' ELSE n::text END,'ok',(falhou OR n = 0));
 
   ------------------------------------------------------------------ super_admin
   EXECUTE 'RESET ROLE'; EXECUTE 'SET LOCAL ROLE authenticated';
@@ -159,7 +169,7 @@ BEGIN
   ------------------------------------------------------------------ anônimo (chave anon, sem login)
   EXECUTE 'RESET ROLE'; EXECUTE 'SET LOCAL ROLE anon';
   PERFORM set_config('request.jwt.claims', '{"role":"anon"}', true);
-  FOREACH t IN ARRAY ARRAY['workspaces','workspace_usuarios','playbooks','campanhas','prospects','prospect_interacoes','prospect_estado','fila_acoes','fluxos_automaticos','leads_qualificados','integracoes','custos_uso','supressoes','source_log','ciclo_log','prospect_alerts','campanha_metricas','notificacoes_log','plataforma_config','ia_chamadas_log','agente_prompts','agente_prompt_versoes','eventos_recebidos'] LOOP
+  FOREACH t IN ARRAY ARRAY['workspaces','workspace_usuarios','playbooks','campanhas','prospects','prospect_interacoes','prospect_estado','fila_acoes','fluxos_automaticos','leads_qualificados','integracoes','custos_uso','supressoes','source_log','ciclo_log','prospect_alerts','campanha_metricas','notificacoes_log','plataforma_config','ia_chamadas_log','agente_prompts','agente_prompt_versoes','eventos_recebidos','crm_sincronizacao'] LOOP
     falhou := false; n := 0;
     BEGIN EXECUTE format('SELECT count(*) FROM %I', t) INTO n; EXCEPTION WHEN insufficient_privilege THEN falhou := true; END;
     r := r || jsonb_build_object('quem','anônimo','teste','não lê '||t,'esperado','0 linhas','obtido',CASE WHEN falhou THEN 'sem permissão' ELSE n::text END,'ok',(falhou OR n = 0));

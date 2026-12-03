@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/lib/auth'
 import { useTableChanges } from '@/lib/realtime'
 import { supabase } from '@/lib/supabase'
@@ -66,33 +66,45 @@ export function useProspects() {
   return { prospects, loading, error, truncated: prospects.length >= limit, loadMore: () => setLimit((l) => l + PAGE), setStatus, importMany, reload }
 }
 
-/** Histórico cross-canal e estado do agente de um prospect. */
+export type ProspectContato = Pick<Prospect, 'id' | 'nome_empresa' | 'whatsapp' | 'email' | 'instagram_handle' | 'canal_principal' | 'status'>
+
+/** Histórico cross-canal, estado do agente e contatos de um prospect. Atualiza sozinho quando chega ou sai uma mensagem. */
 export function useProspectDetail(prospectId: string | null) {
   const [interacoes, setInteracoes] = useState<Interacao[]>([])
   const [estado, setEstado] = useState<ProspectEstado | null>(null)
   const [lead, setLead] = useState<Lead | null>(null)
+  const [prospect, setProspect] = useState<ProspectContato | null>(null)
   const [loading, setLoading] = useState(false)
+  const [tick, setTick] = useState(0)
+  const carregado = useRef<string | null>(null)
+  useTableChanges(['prospect_interacoes', 'prospect_estado'], () => setTick((t) => t + 1))
 
   useEffect(() => {
     if (!prospectId) return
     let active = true
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setLoading(true)
+    // Só mostra "carregando" ao trocar de prospect; uma atualização por mensagem nova não pisca a conversa.
+    if (carregado.current !== prospectId) {
+      carregado.current = prospectId
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLoading(true)
+    }
     Promise.all([
       supabase.from('prospect_interacoes').select('*').eq('prospect_id', prospectId).order('enviado_em'),
       supabase.from('prospect_estado').select('*').eq('prospect_id', prospectId).maybeSingle(),
       supabase.from('leads_qualificados').select('*').eq('prospect_id', prospectId).maybeSingle(),
-    ]).then(([i, e, l]) => {
+      supabase.from('prospects').select('id, nome_empresa, whatsapp, email, instagram_handle, canal_principal, status').eq('id', prospectId).maybeSingle(),
+    ]).then(([i, e, l, p]) => {
       if (!active) return
       setInteracoes(i.data ?? [])
       setEstado(e.data)
       setLead(l.data)
+      setProspect(p.data)
       setLoading(false)
     })
     return () => {
       active = false
     }
-  }, [prospectId])
+  }, [prospectId, tick])
 
   /** Atualiza o andamento da reunião do lead (realizada, no-show, cancelada...). */
   const setStatusReuniao = async (status: string) => {
@@ -105,5 +117,5 @@ export function useProspectDetail(prospectId: string | null) {
     setLead({ ...lead, status_reuniao: status })
   }
 
-  return { interacoes, estado, lead, setStatusReuniao, loading }
+  return { interacoes, estado, lead, prospect, setStatusReuniao, loading, reload: () => setTick((t) => t + 1) }
 }

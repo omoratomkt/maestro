@@ -60,6 +60,16 @@ export function IntegrationForm({ def, workspaceId, current, onClose, onSave, on
     else toast.error(resultado.replace(/^erro:\s*/, '') || 'Falha ao enviar o teste.')
   }
 
+  const [testandoCrm, setTestandoCrm] = useState(false)
+  async function testarCrm() {
+    setTestandoCrm(true)
+    const r = await callFunction<{ ok: boolean; detalhe: string }>('integration-save', { action: 'testar_crm', workspace_id: workspaceId, tipo: def.tipo })
+    setTestandoCrm(false)
+    if (!r.ok) return toast.error(r.error ?? 'Não foi possível testar a conexão.')
+    if (r.data?.ok) toast.success(r.data.detalhe)
+    else toast.error(r.data?.detalhe ?? 'Falha ao testar a conexão.')
+  }
+
   const [testandoCaixa, setTestandoCaixa] = useState(false)
   async function testarCaixa() {
     setTestandoCaixa(true)
@@ -127,7 +137,7 @@ export function IntegrationForm({ def, workspaceId, current, onClose, onSave, on
           ))}
 
           {webhookUrl ? (
-            <Field label="URL do webhook (cole no provedor)" hint="Só funciona depois de salvar. Trate como senha: contém o segredo.">
+            <Field label="URL do webhook (cole no provedor)" hint={def.webhookSigned ? 'Só funciona depois de salvar. A URL não leva segredo: o remetente assina cada chamada.' : 'Só funciona depois de salvar. Trate como senha: contém o segredo.'}>
               <div className="flex gap-2">
                 <Input readOnly value={webhookUrl} onFocus={(e) => e.currentTarget.select()} />
                 <Button
@@ -149,6 +159,14 @@ export function IntegrationForm({ def, workspaceId, current, onClose, onSave, on
             Ativa
           </label>
 
+          {def.tipo === 'morato_crm' && current ? (
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="outline" disabled={saving || testandoCrm} onClick={testarCrm}>
+                {testandoCrm ? 'Testando...' : 'Testar conexão'}
+              </Button>
+              <span className="text-xs text-muted-foreground">Usa o que já está salvo. Não cria nem altera nada no CRM.</span>
+            </div>
+          ) : null}
           {def.tipo === 'email_caixa' && current ? (
             <div className="flex items-center gap-3">
               <Button type="button" variant="outline" disabled={saving || testandoCaixa} onClick={testarCaixa}>

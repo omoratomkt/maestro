@@ -3,6 +3,8 @@
 import { PROMPT_TRIAGEM } from './papeis.ts'
 import { askClaude } from './anthropic.ts'
 import { proposeNextAction, upsertEstado } from './agent.ts'
+import { generateBriefing } from './briefing.ts'
+import { avisarDescadastro, sincronizarLead } from './crm.ts'
 import { ehMensagemNaoTextual, motivoDeEscalada } from './escalada.ts'
 import { ehOptOut } from './optout.ts'
 import { qualifyProspect } from './qualify.ts'
@@ -74,6 +76,28 @@ async function aplicarOptOut(sb: SB, p: any) {
   await sb.from('prospects').update({ status: 'descartado', atualizado_em: new Date().toISOString() }).eq('id', p.id)
   await sb.from('fila_acoes').update({ status: 'cancelada' }).eq('prospect_id', p.id).in('status', ['pendente', 'aprovada'])
   await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null, contexto_resumo: 'Pediu para não ser contatado: está na lista de supressão.' })
+  // O CRM também precisa saber (fila com reenvio; nunca derruba o tratamento do pedido).
+  await avisarDescadastro(sb, p, 'Pediu para não receber mais mensagens')
+}
+
+/** Uma pessoa precisa assumir: a IA para neste lead até alguém devolvê-lo na Caixa de Entrada, e o CRM (se já é lead) fica sabendo. */
+async function passarParaPessoa(sb: SB, p: any, motivo: string, mensagem: string) {
+  await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null, pausa_humano: true, pausa_humano_em: new Date().toISOString(), contexto_resumo: motivo })
+  await sincronizarLead(sb, p.id, 'escalada', { linhas: [`Passou para uma pessoa: ${motivo}`, ...(mensagem.trim() ? [`Mensagem do lead: "${mensagem.slice(0, 300)}"`] : [])] })
+}
+
+/** Lead já entregue ao CRM: objeção nova ou lead perdido que voltou a escrever atualizam o briefing lá. Nunca derruba o tratamento da mensagem. */
+async function atualizarCrmPelaMensagem(sb: SB, p: any, intencao: Intencao, mensagem: string) {
+  try {
+    const perdido = p.status === 'perdido'
+    if (!perdido && intencao !== 'objecao') return
+    const { data: lead } = await sb.from('leads_qualificados').select('id').eq('prospect_id', p.id).maybeSingle()
+    if (!lead) return
+    if (perdido) await generateBriefing(sb, p.id, { motivo: 'escalada', linhas: ['Lead marcado como perdido no CRM voltou a escrever.', `Mensagem do lead: "${mensagem.slice(0, 300)}"`] })
+    else await generateBriefing(sb, p.id, { motivo: 'objecao' })
+  } catch (e) {
+    console.error('atualizarCrmPelaMensagem', errMessage(e))
+  }
 }
 
 /** Registra a mensagem, triagem (Haiku), qualificação e proposta do agente — tudo em tempo real. */
@@ -112,7 +136,7 @@ export async function handleInbound(sb: SB, m: InboundMessage): Promise<InboundR
   }
 
   // Quem respondeu volta a ser prioridade; descartado/convertido ficam como estão.
-  const reabre = !['descartado', 'convertido', 'qualificado', 'agendado'].includes(p.status)
+  const reabre = !['descartado', 'convertido', 'perdido', 'qualificado', 'agendado'].includes(p.status)
   await sb
     .from('prospects')
     .update({ ultima_interacao_em: agora, canal_principal: m.canal, atualizado_em: agora, ...(reabre ? { status: 'engajado' } : {}) })
@@ -120,6 +144,7 @@ export async function handleInbound(sb: SB, m: InboundMessage): Promise<InboundR
   // Ações abertas ficaram desatualizadas com a nova mensagem: cancela para o agente repropor.
   await sb.from('fila_acoes').update({ status: 'cancelada' }).eq('prospect_id', p.id).eq('status', 'pendente')
   await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null })
+  await sb.from('leads_qualificados').update({ crm_sem_resposta_em: null }).eq('prospect_id', p.id) // voltou a escrever: um novo silêncio será avisado de novo
 
   const result: InboundResult = { encontrado: true }
 
@@ -133,11 +158,30 @@ export async function handleInbound(sb: SB, m: InboundMessage): Promise<InboundR
     return result
   }
 
+  // Uma pessoa assumiu a conversa: a IA não responde, só avisa quem está atendendo. (Pedido de saída, acima, vale sempre.)
+  const { data: estadoAtual } = await sb.from('prospect_estado').select('pausa_humano').eq('prospect_id', p.id).maybeSingle()
+  if (estadoAtual?.pausa_humano) {
+    await sb.from('prospect_interacoes').update({ metadata: { ...(m.metadata ?? {}), message_id: m.message_id, triagem: { intencao: 'pessoa_assumiu', resumo: 'conversa assumida por uma pessoa: a IA não responde' } } }).eq('id', row.id)
+    result.triagem = 'pessoa_assumiu'
+    result.proximo = 'aguardando humano (pessoa assumiu)'
+    if (p.fonte !== 'demo') {
+      await notificar(sb, p.workspace_id, {
+        tipo: 'aguarda_humano',
+        chave: row.id,
+        assunto: `${p.nome_empresa} respondeu`,
+        titulo: `${p.nome_empresa} escreveu e a conversa está com você`,
+        linhas: [m.texto.trim() ? `Mensagem: "${m.texto.slice(0, 300)}"` : 'Abra a conversa para ver o conteúdo.', 'A IA está pausada neste lead até você devolvê-lo.'],
+        link: '/inbox',
+      }).catch(() => {})
+    }
+    return result
+  }
+
   // Escalada por código, também antes do modelo: mensagem que a IA não entende (áudio, imagem, documento) ou assunto que ela
   // não trata (jurídico, reclamação, pedido de uma pessoa). A IA para, o contato fica aguardando humano e o operador é avisado.
   const motivo = ehMensagemNaoTextual(m.tipo) ? 'mensagem em áudio, imagem ou documento (a IA não lê)' : motivoDeEscalada(m.texto)
   if (motivo) {
-    await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null, contexto_resumo: `Escalado para humano: ${motivo}` })
+    await passarParaPessoa(sb, p, `Escalado para humano: ${motivo}`, m.texto)
     await sb.from('prospect_interacoes').update({ metadata: { ...(m.metadata ?? {}), message_id: m.message_id, triagem: { intencao: 'pedido_humano', resumo: motivo } } }).eq('id', row.id)
     result.triagem = 'pedido_humano'
     result.proximo = 'aguardando humano'
@@ -188,9 +232,11 @@ export async function handleInbound(sb: SB, m: InboundMessage): Promise<InboundR
       result.qualificado = q.qualificado
     }
 
+    await atualizarCrmPelaMensagem(sb, p, t.intencao, m.texto)
+
     // 3) Próximo passo
     if (t.intencao === 'pedido_humano') {
-      await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null, contexto_resumo: `Pediu atendimento humano: ${t.resumo}` })
+      await passarParaPessoa(sb, p, `Pediu atendimento humano: ${t.resumo}`, m.texto)
       result.proximo = 'aguardando humano'
       if (p.fonte !== 'demo') {
         await notificar(sb, p.workspace_id, {
