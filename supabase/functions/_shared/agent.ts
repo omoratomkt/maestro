@@ -262,7 +262,8 @@ export async function proposeNextAction(sb: SB, prospect_id: string, opts: { fol
   }
 
   const tipo = d.decisao === 'encerrar' ? 'encerrar' : d.tipo
-  const flow = await matchFlow(sb, p, tipo, canal)
+  // Email sempre passa pela aprovação de uma pessoa: fluxo automático não vale neste canal.
+  const flow = canal === 'email' ? null : await matchFlow(sb, p, tipo, canal)
   const links = linksNaoAutorizados(d.mensagem, linkAgendamento)
   const proibidas = palavrasProibidas(d.mensagem)
   const avisos = [

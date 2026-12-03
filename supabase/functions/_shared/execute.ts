@@ -1,5 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
-import { sendMessage } from './channels.ts'
+import { INTERVALO_MINIMO_MIN } from './caixa.ts'
+import { sendMessage, usaCaixaPropria } from './channels.ts'
 import { iaPausada } from './ia_controle.ts'
 import { upsertEstado } from './agent.ts'
 import { enviadosHoje, limiteDiario } from './limites.ts'
@@ -17,6 +18,9 @@ export interface ExecuteResult {
 export const ERRO_LIMITE = 'Limite diário'
 /** Prefixo da resposta de horário (não é gravado como erro): a ação segue aprovada e o agent-loop a reenvia na próxima janela comercial. */
 export const ERRO_HORARIO = 'Fora do horário comercial'
+
+/** Prefixo da resposta de intervalo entre emails (não é gravado como erro): a ação segue aprovada e o agent-loop a envia numa próxima rodada. */
+export const ERRO_RITMO = 'Intervalo entre emails'
 
 const TENTATIVAS: Record<string, string> = {
   whatsapp: 'tentativas_whatsapp',
@@ -72,19 +76,40 @@ export async function executeAction(sb: SB, fila_id: string, relogio = new Date(
       }
       const [limite, usados] = await Promise.all([limiteDiario(sb, p.workspace_id, claimed.canal), enviadosHoje(sb, p.workspace_id, claimed.canal)])
       if (usados >= limite) return await fail(`${ERRO_LIMITE} de envios do canal (${limite}) atingido. A ação será enviada automaticamente amanhã.`)
+
+      // Caixa própria: emails saem espaçados, mesmo que várias ações sejam aprovadas de uma vez.
+      if (claimed.canal === 'email' && (await usaCaixaPropria(sb, p.workspace_id))) {
+        const { count: recentes } = await sb
+          .from('prospect_interacoes')
+          .select('id, prospects!inner(workspace_id)', { count: 'exact', head: true })
+          .eq('prospects.workspace_id', p.workspace_id)
+          .eq('canal', 'email')
+          .eq('direcao', 'out')
+          .gte('enviado_em', new Date(relogio.getTime() - INTERVALO_MINIMO_MIN * 60e3).toISOString())
+        if ((recentes ?? 0) > 0) {
+          await sb.from('fila_acoes').update({ executada_em: null, erro_execucao: null }).eq('id', fila_id)
+          return { ok: false, fila_id, detalhe: `${ERRO_RITMO}: a ação está aprovada e sai sozinha em alguns minutos (um email a cada ${INTERVALO_MINIMO_MIN} min, no mínimo).`, canal: claimed.canal }
+        }
+      }
+
     }
 
     let ultimaRespostaEmail = null
+    let ultimoEnvioEmail = null
     if (claimed.canal === 'email') {
-      const { data: last } = await sb
-        .from('prospect_interacoes')
-        .select('metadata')
-        .eq('prospect_id', p.id)
-        .eq('canal', 'email')
-        .eq('direcao', 'in')
-        .order('enviado_em', { ascending: false })
-        .limit(1)
-      ultimaRespostaEmail = last?.[0]?.metadata ?? null
+      const ultima = async (direcao: 'in' | 'out') => {
+        const { data } = await sb
+          .from('prospect_interacoes')
+          .select('metadata')
+          .eq('prospect_id', p.id)
+          .eq('canal', 'email')
+          .eq('direcao', direcao)
+          .order('enviado_em', { ascending: false })
+          .limit(1)
+        return data?.[0]?.metadata ?? null
+      }
+      ultimaRespostaEmail = await ultima('in')
+      ultimoEnvioEmail = await ultima('out')
     }
 
     let igsid: string | null = null
@@ -111,6 +136,7 @@ export async function executeAction(sb: SB, fila_id: string, relogio = new Date(
             texto,
             prospect: p,
             ultimaRespostaEmail,
+            ultimoEnvioEmail,
             igsid,
           })
 

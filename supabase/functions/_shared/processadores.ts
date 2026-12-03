@@ -111,10 +111,11 @@ export async function processarWhatsapp(sb: SB, ws: string, body: any, opts: Opc
   return resumo(c)
 }
 
-/** Resposta de email do Instantly: só o evento reply_received com remetente e texto vale (o webhook já filtra antes de gravar). */
+/** Resposta de email: reply_received do Instantly (o webhook já filtra antes de gravar) ou caixa_reply, lida da caixa própria (caixa_rede.ts). */
 export async function processarEmail(sb: SB, ws: string, b: any, opts: OpcoesProcessamento): Promise<string> {
   const c = novaContagem()
-  if (String(b?.event_type ?? '').toLowerCase() !== 'reply_received' || !b.lead_email || !b.reply_text) return 'ignorado'
+  const tipo = String(b?.event_type ?? '').toLowerCase()
+  if ((tipo !== 'reply_received' && tipo !== 'caixa_reply') || !b.lead_email || !b.reply_text) return 'ignorado'
   await tratar(
     sb,
     c,
@@ -123,9 +124,12 @@ export async function processarEmail(sb: SB, ws: string, b: any, opts: OpcoesPro
       canal: 'email',
       quem: { email: b.lead_email },
       texto: String(b.reply_text).trim(),
-      message_id: b.email_id,
-      // email_id e email_account são necessários para responder na mesma conversa (POST /emails/reply).
-      metadata: { provider: 'email_instantly', email_id: b.email_id, email_account: b.email_account, subject: b.reply_subject ?? b.subject, campaign_id: b.campaign_id },
+      message_id: tipo === 'caixa_reply' ? b.message_id : b.email_id,
+      // Dados para responder na mesma conversa: na caixa própria, o id da mensagem; no Instantly, email_id e email_account (POST /emails/reply).
+      metadata:
+        tipo === 'caixa_reply'
+          ? { provider: 'email_caixa', email_message_id: b.message_id, subject: b.reply_subject, references: b.references, from: b.from }
+          : { provider: 'email_instantly', email_id: b.email_id, email_account: b.email_account, subject: b.reply_subject ?? b.subject, campaign_id: b.campaign_id },
     },
     opts,
   )

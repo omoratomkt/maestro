@@ -70,6 +70,23 @@ export const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
+    tipo: 'email_caixa',
+    label: 'Email (caixa própria)',
+    group: 'Canais de saída',
+    note: 'Envia pela sua caixa (SMTP) e lê as respostas e devoluções nela (IMAP). Todo email passa pela sua aprovação. Quando ativa, vale no lugar do Instantly.',
+    fields: [
+      { key: 'email', label: 'Endereço da caixa', placeholder: 'voce@suaempresa.com' },
+      { key: 'senha', label: 'Senha da caixa', secret: true },
+      { key: 'nome_remetente', label: 'Nome de quem envia', placeholder: 'Seu nome e sobrenome' },
+      { key: 'assinatura', label: 'Assinatura em texto', optional: true, multiline: true, hint: 'Entra no fim de cada email. Curta e sem imagem entrega melhor no primeiro contato.' },
+      { ...limiteDiario, placeholder: '5', hint: 'Emails por dia. Caixa nova: 5 na primeira semana, depois 10, 15 e 20. Sem preencher, valem 5.' },
+      { key: 'smtp_host', label: 'Servidor de envio (SMTP)', optional: true, placeholder: 'smtp.titan.email' },
+      { key: 'smtp_port', label: 'Porta de envio', optional: true, placeholder: '465' },
+      { key: 'imap_host', label: 'Servidor de leitura (IMAP)', optional: true, placeholder: 'imap.titan.email' },
+      { key: 'imap_port', label: 'Porta de leitura', optional: true, placeholder: '993' },
+    ],
+  },
+  {
     tipo: 'email_instantly',
     label: 'Email (Instantly.ai)',
     group: 'Canais de saída',

@@ -10,6 +10,7 @@
 //
 // POST { followup?: boolean, limit?: number }  ·  Auth: header x-cron-secret (ou service_role).
 import { proposeNextAction } from '../_shared/agent.ts'
+import { lerCaixas } from '../_shared/caixa_rede.ts'
 import { enrichProspect } from '../_shared/enrich.ts'
 import { reprocessarEventos } from '../_shared/eventos.ts'
 import { ERRO_LIMITE, executeAction } from '../_shared/execute.ts'
@@ -24,6 +25,7 @@ const jitter = (canal?: string) => (canal === 'whatsapp' ? sleep(2000 + Math.ran
 
 const TIME_BUDGET_MS = 110_000 // o limite da Edge Function é 150 s
 const SILENCIO_FOLLOWUP_H = 48
+const TEMPO_LEITURA_CAIXA_MS = 40_000 // a leitura da caixa não pode consumir o tempo dos envios e das decisões
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -44,6 +46,9 @@ Deno.serve(async (req) => {
   // 0) Eventos recebidos nos webhooks que falharam ou ficaram parados (função derrubada no meio): reprocessa antes de tudo.
   // Não usa a IA como condição: descadastro e escalada rodam por código, e com a IA pausada a triagem apenas devolve a mensagem ao ciclo.
   report.eventos = await reprocessarEventos(sb, { limite: 20, temTempo: timeLeft }).catch((e) => ({ erro: errMessage(e) }))
+
+  // 0a) Caixa de email própria: traz as respostas e as devoluções (não há webhook). Como acima, não depende da IA.
+  report.caixa = await lerCaixas(sb, { temTempo: () => Date.now() - started < TEMPO_LEITURA_CAIXA_MS }).catch((e) => ({ erro: errMessage(e) }))
 
   // 1) Expirar pendentes vencidas
   const { data: expiradas } = await sb

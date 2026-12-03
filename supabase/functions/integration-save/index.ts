@@ -3,7 +3,9 @@
 // POST { action: 'salvar', workspace_id, tipo, config, ativo }
 // POST { action: 'revelar_webhook', workspace_id, tipo }  → { webhook_secret } (para montar a URL do provedor)
 // POST { action: 'testar_aviso', workspace_id, tipo: 'notificacoes_email' }  → { resultado } ('enviado', 'sem_config' ou 'erro: ...')
+// POST { action: 'testar_caixa', workspace_id, tipo: 'email_caixa' }  → { ok, detalhe } (entra na caixa por SMTP e IMAP, sem enviar nem ler mensagem)
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import { testarCaixa } from '../_shared/caixa_rede.ts'
 import { cifrarConfig, decifrar } from '../_shared/crypto.ts'
 import { notificar } from '../_shared/notify.ts'
 import { corsHeaders, errMessage, json, readJson, serviceClient } from '../_shared/util.ts'
@@ -40,6 +42,10 @@ Deno.serve(async (req) => {
         link: '/setup',
       })
       return json({ resultado })
+    }
+    if (b.action === 'testar_caixa') {
+      if (b.tipo !== 'email_caixa') return json({ error: 'Só vale para a caixa própria' }, 400)
+      return json(await testarCaixa(sb, b.workspace_id))
     }
     if (b.action === 'salvar') {
       if (typeof b.config !== 'object' || b.config === null || Array.isArray(b.config)) return json({ error: 'config inválida' }, 400)

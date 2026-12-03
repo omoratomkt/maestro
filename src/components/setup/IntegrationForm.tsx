@@ -60,6 +60,16 @@ export function IntegrationForm({ def, workspaceId, current, onClose, onSave, on
     else toast.error(resultado.replace(/^erro:\s*/, '') || 'Falha ao enviar o teste.')
   }
 
+  const [testandoCaixa, setTestandoCaixa] = useState(false)
+  async function testarCaixa() {
+    setTestandoCaixa(true)
+    const r = await callFunction<{ ok: boolean; detalhe: string }>('integration-save', { action: 'testar_caixa', workspace_id: workspaceId, tipo: def.tipo })
+    setTestandoCaixa(false)
+    if (!r.ok) return toast.error(r.error ?? 'Não foi possível testar a conexão.')
+    if (r.data?.ok) toast.success(r.data.detalhe)
+    else toast.error(r.data?.detalhe ?? 'Falha ao testar a conexão.')
+  }
+
   async function submit() {
     const config: Record<string, Json> = { ...saved }
     for (const f of def.fields) {
@@ -139,6 +149,14 @@ export function IntegrationForm({ def, workspaceId, current, onClose, onSave, on
             Ativa
           </label>
 
+          {def.tipo === 'email_caixa' && current ? (
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="outline" disabled={saving || testandoCaixa} onClick={testarCaixa}>
+                {testandoCaixa ? 'Testando...' : 'Testar conexão'}
+              </Button>
+              <span className="text-xs text-muted-foreground">Usa o que já está salvo. Não envia nenhum email.</span>
+            </div>
+          ) : null}
           {def.tipo === 'notificacoes_email' && current ? (
             <div className="flex items-center gap-3">
               <Button type="button" variant="outline" disabled={saving || testando} onClick={enviarTeste}>

@@ -20,6 +20,7 @@ describe('catálogo de integrações', () => {
     expect(campos('whatsapp_evolution')).toEqual(expect.arrayContaining(['base_url', 'api_key', 'instance']))
     expect(campos('whatsapp_meta')).toEqual(expect.arrayContaining(['access_token', 'phone_number_id']))
     expect(campos('email_instantly')).toEqual(expect.arrayContaining(['api_key', 'campaign_id']))
+    expect(campos('email_caixa')).toEqual(expect.arrayContaining(['email', 'senha', 'nome_remetente', 'limite_diario']))
     expect(campos('instagram_meta')).toEqual(expect.arrayContaining(['access_token', 'instagram_account_id']))
     expect(campos('google_places')).toContain('api_key')
     expect(campos('apify')).toContain('api_token')

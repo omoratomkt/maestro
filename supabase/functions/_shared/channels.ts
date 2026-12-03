@@ -1,6 +1,8 @@
 // deno-lint-ignore-file no-explicit-any
-// Envio por canal. Implementados: WhatsApp (Evolution API e Meta Cloud API) e Email (Instantly).
+// Envio por canal. Implementados: WhatsApp (Evolution API e Meta Cloud API) e Email (caixa própria por SMTP, ou Instantly).
 // Instagram: só resposta a quem já escreveu (IGSID conhecido, janela de 24 h). LinkedIn: sem envio — veja os comentários.
+import { caixaDe, type Fio, montarEmail } from './caixa.ts'
+import { enviarPelaCaixa } from './caixa_rede.ts'
 import { getCredentials } from './credentials.ts'
 import { digits, type SB } from './util.ts'
 
@@ -22,7 +24,7 @@ export async function availableChannels(sb: SB, ctx: ChannelContext, opts: { igs
   const inCampaign = (tipo: string) => ctx.campanhaCanais.includes(tipo) && active.has(tipo)
   const out: Canal[] = []
   if (inCampaign('whatsapp_evolution') || inCampaign('whatsapp_meta')) out.push('whatsapp')
-  if (ctx.campanhaCanais.includes('email') && active.has('email_instantly')) out.push('email')
+  if (ctx.campanhaCanais.includes('email') && (active.has('email_caixa') || active.has('email_instantly'))) out.push('email')
   // Instagram só responde: exige mensagem recebida (IGSID) nas últimas 24 h.
   if (opts.igsidRecente && inCampaign('instagram_meta')) out.push('instagram')
   return out
@@ -39,8 +41,10 @@ export interface SendInput extends ChannelContext {
     website: string | null
     cargo: string | null
   }
-  /** Última mensagem recebida por email (metadata guarda email_id/email_account do Instantly), se houver. */
-  ultimaRespostaEmail?: { email_id?: string; email_account?: string; subject?: string } | null
+  /** Última mensagem recebida por email (metadata: email_id/email_account do Instantly ou email_message_id da caixa própria), se houver. */
+  ultimaRespostaEmail?: ({ email_id?: string; email_account?: string } & Fio) | null
+  /** Último email que nós enviamos a este prospect (metadata), para o follow-up seguir no mesmo fio. */
+  ultimoEnvioEmail?: Fio | null
   /** IGSID de quem escreveu por Instagram (metadata da última mensagem recebida). */
   igsid?: string | null
 }
@@ -126,9 +130,30 @@ export function separarAssunto(texto: string): { assunto: string | null; corpo: 
   return { assunto: m[1].trim().slice(0, 200), corpo: texto.slice(m[0].length).trim() }
 }
 
+/** A caixa própria, quando ativa no workspace, tem preferência sobre o Instantly. */
+export async function usaCaixaPropria(sb: SB, workspace_id: string): Promise<boolean> {
+  const { data } = await sb.from('integracoes').select('tipo').eq('workspace_id', workspace_id).eq('tipo', 'email_caixa').eq('ativo', true)
+  return Boolean(data?.length)
+}
+
+async function sendEmailCaixa(sb: SB, s: SendInput, para: string): Promise<SendResult> {
+  const caixa = caixaDe(await getCredentials(sb, s.workspace_id, 'email_caixa'))
+  const { assunto, corpo } = separarAssunto(s.texto)
+  const m = montarEmail(caixa, {
+    para,
+    assunto,
+    corpo,
+    resposta: s.ultimaRespostaEmail?.email_message_id ? s.ultimaRespostaEmail : null,
+    envioAnterior: s.ultimoEnvioEmail?.email_message_id ? s.ultimoEnvioEmail : null,
+  })
+  await enviarPelaCaixa(caixa, m)
+  return { provider: 'email_caixa', message_id: m.messageId, metadata: { email_message_id: m.messageId, subject: m.subject, references: m.references, para: m.to } }
+}
+
 async function sendEmail(sb: SB, s: SendInput): Promise<SendResult> {
   const to = s.prospect.email
   if (!to) throw new Error('Prospect sem email.')
+  if (await usaCaixaPropria(sb, s.workspace_id)) return await sendEmailCaixa(sb, s, to)
   const c = await getCredentials(sb, s.workspace_id, 'email_instantly')
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${c.api_key}` }
 

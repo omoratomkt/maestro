@@ -1,4 +1,5 @@
 // Freios de segurança: limite diário de envios por canal e teto diário de gasto com IA, por workspace.
+import { LIMITE_PADRAO_CAIXA } from './caixa.ts'
 import type { SB } from './util.ts'
 
 /** Padrões conservadores (WhatsApp não-oficial pode ser banido por volume). Ajustáveis por integração em `limite_diario`. */
@@ -7,7 +8,7 @@ export const LIMITE_PADRAO_IA_USD = 10
 
 const PROVEDORES: Record<string, string[]> = {
   whatsapp: ['whatsapp_evolution', 'whatsapp_meta'],
-  email: ['email_instantly'],
+  email: ['email_caixa', 'email_instantly'],
   instagram: ['instagram_meta'],
   linkedin: ['linkedin_expandi', 'linkedin_dripify'],
 }
@@ -28,9 +29,13 @@ export function inicioDoDiaBrt(now = new Date()): Date {
 
 /** Menor `limite_diario` configurado nas integrações ativas do canal; sem configuração, o padrão. */
 export async function limiteDiario(sb: SB, workspace_id: string, canal: string): Promise<number> {
-  const { data } = await sb.from('integracoes').select('config').eq('workspace_id', workspace_id).eq('ativo', true).in('tipo', PROVEDORES[canal] ?? [])
-  const configurados = (data ?? []).map((r: any) => Number(r.config?.limite_diario)).filter((n: number) => Number.isFinite(n) && n > 0)
-  return configurados.length ? Math.min(...configurados) : (LIMITE_PADRAO_DIARIO[canal] ?? 100)
+  const { data } = await sb.from('integracoes').select('tipo, config').eq('workspace_id', workspace_id).eq('ativo', true).in('tipo', PROVEDORES[canal] ?? [])
+  // Com a caixa própria ativa, é ela que envia: o limite dela (ou o padrão baixo dela) é o que vale.
+  const caixa = (data ?? []).filter((r: any) => r.tipo === 'email_caixa')
+  const linhas = caixa.length ? caixa : (data ?? [])
+  const configurados = linhas.map((r: any) => Number(r.config?.limite_diario)).filter((n: number) => Number.isFinite(n) && n > 0)
+  if (configurados.length) return Math.min(...configurados)
+  return caixa.length ? LIMITE_PADRAO_CAIXA : (LIMITE_PADRAO_DIARIO[canal] ?? 100)
 }
 
 /** Mensagens enviadas hoje (desde a meia-noite de Brasília) no canal, somando todas as campanhas do workspace. */
