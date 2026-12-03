@@ -12,7 +12,7 @@ Deno.test('opt-out por palavra-chave: suprime e descarta sem chamar o modelo', a
   assertEquals(r.proximo, 'suprimido')
   assertEquals(r.triagem, 'opt_out')
   // o modelo nunca foi chamado: nem credencial da Anthropic nem registro de custo foram tocados
-  assert(!chamadas.some((c) => c.tabela === 'integracoes' || c.tabela === 'custos_uso'), 'não pode tocar no modelo')
+  assert(!chamadas.some((c) => c.tabela === 'custos_uso' || (c.tabela === 'integracoes' && c.args.includes('anthropic'))), 'não pode tocar no modelo')
   // entrou na lista de supressão do workspace
   const supressao = chamadas.find((c) => c.tabela === 'supressoes' && c.op === 'upsert')
   assert(supressao, 'deve registrar na lista de supressão')

@@ -43,6 +43,7 @@ export const PIPELINE_STATUS = [
   { value: 'qualificado', label: 'Qualificado' },
   { value: 'agendado', label: 'Agendado' },
   { value: 'convertido', label: 'Convertido' },
+  { value: 'perdido', label: 'Perdido' },
   { value: 'descartado', label: 'Descartado' },
 ] as const
 

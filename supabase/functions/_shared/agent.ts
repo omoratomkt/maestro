@@ -7,6 +7,7 @@ import { notificar } from './notify.ts'
 import { palavrasProibidas } from './conduta.ts'
 import { instrucoesDoAgente } from './ia_controle.ts'
 import { carregarSupressoes, estaSuprimido } from './suppression.ts'
+import { telefoneCanonico } from './telefone.ts'
 import { firstName, nextBusinessSlot, type SB } from './util.ts'
 
 export type ProposeOutcome =
@@ -101,6 +102,23 @@ function render(template: string, prospect: any): string {
 }
 
 /**
+ * Link do Cal.com já preenchido com o que sabemos do lead (nome, email, telefone): a reserva volta com os mesmos dados e casa com o prospect.
+ * O endereço (host e caminho) é o da integração; só o que vem depois do "?" muda. Quem monta o link é o código, nunca o modelo.
+ */
+export function linkPersonalizado(base: string, p: any): string {
+  try {
+    const u = new URL(base)
+    if (p.nome_contato?.trim()) u.searchParams.set('name', p.nome_contato.trim())
+    if (p.email?.trim()) u.searchParams.set('email', p.email.trim().toLowerCase())
+    const tel = telefoneCanonico(p.whatsapp)
+    if (tel) u.searchParams.set('attendeePhoneNumber', `+${tel}`)
+    return u.toString()
+  } catch {
+    return base
+  }
+}
+
+/**
  * Links da mensagem que não são o de agendamento autorizado (o agente não deve inventar nem repassar links).
  * Vale o endereço COMPLETO (host e caminho): um link do mesmo site apontando para outra página ou outra pessoa não passa.
  * Parâmetros depois de "?" ou "#" são aceitos.
@@ -136,6 +154,9 @@ export async function proposeNextAction(sb: SB, prospect_id: string, opts: { fol
   if (!p) return { resultado: 'ignorado', motivo: 'prospect não encontrado' }
   if (p.fonte === 'demo') return { resultado: 'ignorado', motivo: 'demo: dados de demonstração não são processados' }
   if (['descartado', 'convertido'].includes(p.status)) return { resultado: 'ignorado', motivo: `prospect ${p.status}` }
+  // Uma pessoa assumiu a conversa (escalada ou mensagem escrita na Caixa de Entrada): a IA fica fora até alguém devolvê-la.
+  const { data: pausa } = await sb.from('prospect_estado').select('pausa_humano').eq('prospect_id', p.id).maybeSingle()
+  if (pausa?.pausa_humano) return { resultado: 'ignorado', motivo: 'pessoa assumiu a conversa: a IA fica pausada neste lead' }
 
   const { data: c } = await sb.from('campanhas').select('*').eq('id', p.campanha_id).maybeSingle()
   if (!c || c.status !== 'ativa') return { resultado: 'ignorado', motivo: 'campanha não está ativa' }
@@ -156,6 +177,9 @@ export async function proposeNextAction(sb: SB, prospect_id: string, opts: { fol
     .order('enviado_em', { ascending: false })
     .limit(30)
 
+  // Lead perdido no CRM: sem abordagem ativa. A IA só responde quando a última mensagem é dele.
+  if (p.status === 'perdido' && (msgs ?? [])[0]?.direcao !== 'in') return { resultado: 'ignorado', motivo: 'prospect perdido: sem abordagem ativa' }
+
   // Instagram só responde: exige mensagem recebida (com IGSID) nas últimas 24 h.
   const limite24h = Date.now() - 24 * 3600e3
   const igsidRecente = (msgs ?? []).some(
@@ -172,7 +196,8 @@ export async function proposeNextAction(sb: SB, prospect_id: string, opts: { fol
   // Link de agendamento (Cal.com): se existir, a reunião é marcada pelo próprio prospect.
   let linkAgendamento: string | null = null
   try {
-    linkAgendamento = (await getCredentials(sb, p.workspace_id, 'calcom')).booking_url ?? null
+    const base = (await getCredentials(sb, p.workspace_id, 'calcom')).booking_url ?? null
+    linkAgendamento = base ? linkPersonalizado(base, p) : null
   } catch {
     /* sem Cal.com configurado */
   }

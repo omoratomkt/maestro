@@ -1,9 +1,9 @@
 // deno-lint-ignore-file no-explicit-any
 import { PROMPT_BRIEFING } from './papeis.ts'
 import { askClaude } from './anthropic.ts'
-import { getCredentials } from './credentials.ts'
+import { sincronizarLead, type ExtraLead, type Motivo } from './crm.ts'
 import { notificar } from './notify.ts'
-import { errMessage, type SB } from './util.ts'
+import type { SB } from './util.ts'
 
 interface BriefingOut {
   dor_principal: string
@@ -36,8 +36,14 @@ const schema = {
   },
 }
 
-/** Gera (ou atualiza) o briefing do lead qualificado e avisa o CRM, se configurado. */
-export async function generateBriefing(sb: SB, prospect_id: string): Promise<{ lead_id: string; crm: string }> {
+export interface OpcoesBriefing extends ExtraLead {
+  /** Por que o CRM está sendo atualizado. Sem isto: 'qualificado' se o lead é novo; se já existia, a atualização é silenciosa. */
+  motivo?: Motivo
+}
+
+/** Gera (ou atualiza) o briefing do lead qualificado e entrega ao CRM (fila com reenvio), se a integração existir. */
+export async function generateBriefing(sb: SB, prospect_id: string, opcoes: OpcoesBriefing = {}): Promise<{ lead_id: string; crm: string }> {
+  const { data: jaEraLead } = await sb.from('leads_qualificados').select('id').eq('prospect_id', prospect_id).maybeSingle()
   const { data: p } = await sb.from('prospects').select('*').eq('id', prospect_id).single()
   const { data: c } = await sb.from('campanhas').select('nome, persona_produto, criterios_qualificacao').eq('id', p.campanha_id).single()
   const { data: msgs } = await sb
@@ -93,36 +99,5 @@ export async function generateBriefing(sb: SB, prospect_id: string): Promise<{ l
     })
   }
 
-  return { lead_id: lead.id, crm: await notifyCrm(sb, p, lead.id, row) }
-}
-
-async function notifyCrm(sb: SB, p: any, lead_id: string, row: any): Promise<string> {
-  for (const tipo of ['morato_crm', 'webhook_crm']) {
-    let cfg: Record<string, string>
-    try {
-      cfg = await getCredentials(sb, p.workspace_id, tipo)
-    } catch {
-      continue
-    }
-    try {
-      const res = await fetch(cfg.webhook_url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(cfg.secret ? { 'X-Maestro-Secret': cfg.secret } : {}) },
-        body: JSON.stringify({
-          evento: 'lead_qualificado',
-          lead_id,
-          prospect: { empresa: p.nome_empresa, contato: p.nome_contato, cargo: p.cargo, email: p.email, whatsapp: p.whatsapp, linkedin_url: p.linkedin_url, website: p.website },
-          briefing: row.briefing,
-          score_temperatura: row.score_temperatura,
-          proximo_passo: row.proximo_passo,
-        }),
-      })
-      if (!res.ok) return `${tipo}: ${res.status}`
-      await sb.from('leads_qualificados').update({ crm_webhook_enviado: true, crm_webhook_enviado_em: new Date().toISOString() }).eq('id', lead_id)
-      return `${tipo}: enviado`
-    } catch (e) {
-      return `${tipo}: erro ${errMessage(e)}`
-    }
-  }
-  return 'sem CRM configurado'
+  return { lead_id: lead.id, crm: await sincronizarLead(sb, prospect_id, opcoes.motivo ?? (jaEraLead ? undefined : 'qualificado'), { linhas: opcoes.linhas, reuniao: opcoes.reuniao }) }
 }

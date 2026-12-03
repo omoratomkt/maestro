@@ -8,9 +8,11 @@ describe('catálogo de integrações', () => {
     expect(new Set(tipos).size).toBe(tipos.length)
   })
 
-  it('toda integração com webhook tem o campo webhook_secret (as Edge Functions autenticam por ele)', () => {
+  it('toda integração com webhook tem o campo webhook_secret (as Edge Functions autenticam por ele) ou, se assinada, um segredo de assinatura', () => {
     for (const i of INTEGRATIONS.filter((x) => x.webhook)) {
-      expect(i.fields.map((f) => f.key), i.tipo).toContain('webhook_secret')
+      const chaves = i.fields.map((f) => f.key)
+      if (i.tipo === 'morato_crm') expect(chaves, i.tipo).toContain('signing_secret_in')
+      else expect(chaves, i.tipo).toContain('webhook_secret')
     }
   })
 
@@ -26,6 +28,8 @@ describe('catálogo de integrações', () => {
     expect(campos('apify')).toContain('api_token')
     expect(campos('calcom')).toContain('booking_url')
     expect(campos('inbound_webhook')).toContain('webhook_secret')
+    // nomes lidos por supabase/functions/_shared/crm.ts, crm_entrada.ts e relay.ts
+    expect(campos('morato_crm')).toEqual(expect.arrayContaining(['base_url', 'token', 'signing_secret_out', 'signing_secret_in', 'iara_url_secret']))
   })
 
   it('maskSecret nunca mostra o valor inteiro', () => {

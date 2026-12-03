@@ -1,10 +1,12 @@
 // deno-lint-ignore-file no-explicit-any
 import { INTERVALO_MINIMO_MIN } from './caixa.ts'
 import { sendMessage, usaCaixaPropria } from './channels.ts'
+import { consultarContatos } from './crm.ts'
 import { iaPausada } from './ia_controle.ts'
 import { upsertEstado } from './agent.ts'
 import { enviadosHoje, limiteDiario } from './limites.ts'
-import { carregarSupressoes, estaSuprimido } from './suppression.ts'
+import { notificar } from './notify.ts'
+import { carregarSupressoes, estaSuprimido, suprimir } from './suppression.ts'
 import { dentroDoHorarioComercial, errMessage, nextBusinessSlot, type SB } from './util.ts'
 
 export interface ExecuteResult {
@@ -18,9 +20,12 @@ export interface ExecuteResult {
 export const ERRO_LIMITE = 'Limite diário'
 /** Prefixo da resposta de horário (não é gravado como erro): a ação segue aprovada e o agent-loop a reenvia na próxima janela comercial. */
 export const ERRO_HORARIO = 'Fora do horário comercial'
-
+/** Prefixo da resposta quando o CRM não pôde confirmar o contato: o primeiro contato espera, sem erro, e o agent-loop tenta de novo. */
+export const ERRO_CRM = 'CRM indisponível'
 /** Prefixo da resposta de intervalo entre emails (não é gravado como erro): a ação segue aprovada e o agent-loop a envia numa próxima rodada. */
 export const ERRO_RITMO = 'Intervalo entre emails'
+/** Depois disto sem o CRM responder, o operador é avisado (uma vez por dia). */
+const AVISO_CRM_APOS_HORAS = 3
 
 const TENTATIVAS: Record<string, string> = {
   whatsapp: 'tentativas_whatsapp',
@@ -92,6 +97,35 @@ export async function executeAction(sb: SB, fila_id: string, relogio = new Date(
         }
       }
 
+      // CRM: antes do PRIMEIRO contato (a quem nunca recebeu nada nosso), confirma que o contato não é cliente, lead do CRM, perdido ou descadastrado.
+      // Dúvida (CRM fora do ar) = não faz o primeiro contato: a ação segue aprovada, sem erro, e o ciclo tenta de novo.
+      const { count: jaEnviados } = await sb.from('prospect_interacoes').select('id', { count: 'exact', head: true }).eq('prospect_id', p.id).eq('direcao', 'out')
+      if ((jaEnviados ?? 0) === 0) {
+        const consulta = await consultarContatos(sb, p.workspace_id, p)
+        if (consulta.resultado === 'bloqueado') {
+          const motivo = `CRM: o contato é "${consulta.categoria}" e não pode ser abordado pelo Maestro`
+          if (consulta.categoria === 'descadastrado') await suprimir(sb, p.workspace_id, p, 'Descadastrado no CRM', 'importacao')
+          await sb.from('fila_acoes').update({ status: 'cancelada', executada_em: null, erro_execucao: motivo }).eq('id', fila_id)
+          await sb.from('prospects').update({ status: 'descartado', atualizado_em: new Date().toISOString() }).eq('id', p.id)
+          await upsertEstado(sb, p.id, { aguardando: 'nenhum', proxima_acao_em: null, contexto_resumo: motivo })
+          return { ok: false, fila_id, detalhe: `${motivo}: envio cancelado`, canal: claimed.canal }
+        }
+        if (consulta.resultado === 'indisponivel') {
+          await sb.from('fila_acoes').update({ executada_em: null, erro_execucao: null }).eq('id', fila_id)
+          const horasParada = (relogio.getTime() - new Date(claimed.criado_em).getTime()) / 3600e3
+          if (consulta.autenticacao || horasParada >= AVISO_CRM_APOS_HORAS) {
+            await notificar(sb, p.workspace_id, {
+              tipo: 'crm_indisponivel',
+              chave: `${p.workspace_id}:${relogio.toISOString().slice(0, 10)}`,
+              assunto: 'O Maestro não consegue confirmar contatos com o CRM',
+              titulo: 'Primeiros contatos parados: o CRM não responde',
+              linhas: [`Motivo: ${consulta.detalhe}.`, 'Nenhuma primeira mensagem sai enquanto o CRM não confirmar que o contato pode ser abordado. As conversas em andamento continuam.', consulta.autenticacao ? 'Confira o token e o segredo de assinatura em Setup → Integrações → morato-crm.' : 'As mensagens saem sozinhas quando o CRM voltar.'],
+              link: '/setup',
+            }).catch(() => {})
+          }
+          return { ok: false, fila_id, detalhe: `${ERRO_CRM}: ${consulta.detalhe}. O primeiro contato espera e será tentado no próximo ciclo.`, canal: claimed.canal }
+        }
+      }
     }
 
     let ultimaRespostaEmail = null
@@ -158,6 +192,8 @@ export async function executeAction(sb: SB, fila_id: string, relogio = new Date(
     })
 
     const encerrar = claimed.tipo === 'encerrar'
+    // Lead perdido no CRM não recebe abordagem ativa: respondemos se ele escreve, mas não agendamos follow-up.
+    const semProativo = encerrar || p.status === 'perdido'
     await sb
       .from('prospects')
       .update({
@@ -170,12 +206,14 @@ export async function executeAction(sb: SB, fila_id: string, relogio = new Date(
       .eq('id', p.id)
 
     const { data: estado } = await sb.from('prospect_estado').select('*').eq('prospect_id', p.id).maybeSingle()
+    // Pessoa assumiu a conversa: a IA fica fora, então nada é agendado para o agente.
+    const sozinha = !semProativo && estado?.pausa_humano !== true
     const col = TENTATIVAS[claimed.canal]
     // Resposta ao prospect não conta como "tentativa sem resposta"; follow-ups e primeiras mensagens contam.
     const conta = claimed.tipo !== 'resposta' && claimed.tipo !== 'encerrar'
     await upsertEstado(sb, p.id, {
       aguardando: encerrar ? 'nenhum' : 'resposta',
-      proxima_acao_em: encerrar ? null : nextBusinessSlot(claimed.tipo === 'resposta' ? 24 : 48).toISOString(),
+      proxima_acao_em: sozinha ? nextBusinessSlot(claimed.tipo === 'resposta' ? 24 : 48).toISOString() : null,
       ...(col && conta ? { [col]: (estado?.[col] ?? 0) + 1 } : {}),
       ...(col && claimed.tipo === 'resposta' ? { [col]: 0 } : {}),
     })

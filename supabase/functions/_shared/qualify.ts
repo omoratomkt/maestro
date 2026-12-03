@@ -33,7 +33,8 @@ const schema = {
  */
 export async function qualifyProspect(sb: SB, prospect_id: string): Promise<QualifyResult> {
   const { data: p } = await sb.from('prospects').select('*').eq('id', prospect_id).single()
-  if (['qualificado', 'agendado', 'convertido', 'descartado'].includes(p.status)) return { qualificado: false, motivo: `status atual: ${p.status}` }
+  // "perdido" e "convertido" vêm do CRM: a qualificação não pode desfazê-los.
+  if (['qualificado', 'agendado', 'convertido', 'perdido', 'descartado'].includes(p.status)) return { qualificado: false, motivo: `status atual: ${p.status}` }
 
   const { data: c } = await sb.from('campanhas').select('criterios_qualificacao').eq('id', p.campanha_id).single()
   const criterios: { campo: string; pergunta: string; obrigatorio: boolean }[] = Array.isArray(c?.criterios_qualificacao) ? c.criterios_qualificacao : []

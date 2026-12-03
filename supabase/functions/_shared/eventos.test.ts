@@ -55,7 +55,8 @@ Deno.test('executarEvento: na última tentativa vira "falhou" e o operador é av
 })
 
 Deno.test('espera cresce a cada tentativa', () => {
-  assertEquals([1, 2, 3, 4].map(esperaMinutos), [5, 15, 45, 135])
+  assertEquals([1, 2, 3, 4].map((t) => esperaMinutos(t)), [5, 15, 45, 135])
+  assertEquals([1, 2, 3, 4, 10].map((t) => esperaMinutos(t, 60)), [5, 15, 45, 60, 60], 'o relay nunca espera mais de 1 hora')
 })
 
 Deno.test('reprocessarEventos: reserva a tentativa, retoma e conclui o que estava parado', async () => {

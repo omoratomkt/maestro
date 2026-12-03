@@ -11,6 +11,7 @@
 // POST { followup?: boolean, limit?: number }  ·  Auth: header x-cron-secret (ou service_role).
 import { proposeNextAction } from '../_shared/agent.ts'
 import { lerCaixas } from '../_shared/caixa_rede.ts'
+import { avisarSemResposta, drenarSaidaCrm } from '../_shared/crm.ts'
 import { enrichProspect } from '../_shared/enrich.ts'
 import { reprocessarEventos } from '../_shared/eventos.ts'
 import { ERRO_LIMITE, executeAction } from '../_shared/execute.ts'
@@ -40,7 +41,7 @@ Deno.serve(async (req) => {
   const sb = serviceClient()
   // Interruptor geral: com a IA pausada o ciclo não enriquece (usa IA) nem decide, e não envia o que é automático.
   const pausada = await iaPausada(sb)
-  const report: Record<string, any> = { ia_pausada: pausada, followup, eventos: null, expiradas: 0, buscas: [], enriquecidos: [], enviadas: [], decisoes: [], erros: [] }
+  const report: Record<string, any> = { ia_pausada: pausada, followup, eventos: null, crm: null, crm_sem_resposta: 0, expiradas: 0, buscas: [], enriquecidos: [], enviadas: [], decisoes: [], erros: [] }
   const nowIso = () => new Date().toISOString()
 
   // 0) Eventos recebidos nos webhooks que falharam ou ficaram parados (função derrubada no meio): reprocessa antes de tudo.
@@ -49,6 +50,9 @@ Deno.serve(async (req) => {
 
   // 0a) Caixa de email própria: traz as respostas e as devoluções (não há webhook). Como acima, não depende da IA.
   report.caixa = await lerCaixas(sb, { temTempo: () => Date.now() - started < TEMPO_LEITURA_CAIXA_MS }).catch((e) => ({ erro: errMessage(e) }))
+
+  // 0b) Fila de saída para o CRM (lead, briefing, descadastro) que ficou parada: CRM fora do ar, erro de rede. Sem IA.
+  report.crm = await drenarSaidaCrm(sb, { limite: 30, temTempo: timeLeft }).catch((e) => ({ erro: errMessage(e) }))
 
   // 1) Expirar pendentes vencidas
   const { data: expiradas } = await sb
@@ -84,6 +88,7 @@ Deno.serve(async (req) => {
   // 1c) Rotinas periódicas: resumo diário por email e foto horária das métricas
   report.resumos = await enviarResumosDiarios(sb).catch((e) => ({ erro: errMessage(e) }))
   report.snapshot = await snapshotMetricas(sb).catch((e) => `erro: ${errMessage(e)}`)
+  report.crm_sem_resposta = await avisarSemResposta(sb, { temTempo: timeLeft }).catch((e) => `erro: ${errMessage(e)}`)
 
   // 2) Enriquecer novos (campanhas ativas)
   const idsAtivas = (ativas ?? []).map((c: any) => c.id)
@@ -167,8 +172,8 @@ Deno.serve(async (req) => {
       }
       // Nada decidido a seguir (ignorado): sem este reset o claim acima seguraria o prospect por 30 min à toa.
       if (o.resultado === 'ignorado') {
-        // Demonstração nunca volta à fila; os demais voltam a ser olhados em 6 h.
-        const proxima = o.motivo.startsWith('demo') ? null : new Date(Date.now() + 6 * 3600e3).toISOString()
+        // Demonstração, conversa com uma pessoa e lead perdido não voltam à fila; os demais voltam a ser olhados em 6 h.
+        const proxima = /^(demo|pessoa assumiu|prospect perdido)/.test(o.motivo) ? null : new Date(Date.now() + 6 * 3600e3).toISOString()
         await sb.from('prospect_estado').update({ proxima_acao_em: proxima }).eq('id', c.id)
       }
     } catch (e) {

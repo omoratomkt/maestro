@@ -4,6 +4,7 @@
 // Regras: processar é idempotente (a mensagem tem id e o handleInbound descarta repetida); exceção = o evento volta para a fila.
 import { handleInbound } from './inbound.ts'
 import { getCredentials } from './credentials.ts'
+import { destinoDoEvento, repassarAoCrm, urlDoRelay } from './relay.ts'
 import { digits, errMessage, type SB } from './util.ts'
 
 export interface OpcoesProcessamento {
@@ -202,6 +203,22 @@ export async function processarInstagram(sb: SB, ws: string, b: any, opts: Opcoe
   return 'ignorado'
 }
 
+/**
+ * WhatsApp com relay: com a integração do CRM pronta, evento que não é de uma conversa do Maestro vai ao CRM, intacto (ver relay.ts).
+ * Sem relay configurado (ou na Meta), tudo segue como antes.
+ */
+async function processarWhatsappComRelay(sb: SB, ws: string, body: any, corpo: string, opts: OpcoesProcessamento): Promise<string> {
+  if (body?.object !== 'whatsapp_business_account') {
+    const url = await urlDoRelay(sb, ws)
+    if (url) {
+      const destino = await destinoDoEvento(sb, ws, body)
+      if (destino === 'crm') return await repassarAoCrm(url, corpo)
+      if (destino === 'misto') return `${await processarWhatsapp(sb, ws, body, opts)} relay_misto_nao_repassado`
+    }
+  }
+  return await processarWhatsapp(sb, ws, body, opts)
+}
+
 export type CanalDeEvento = 'whatsapp' | 'email' | 'linkedin' | 'instagram'
 
 /** Despacha o corpo bruto gravado para o processador do canal. Exceção = tentar de novo mais tarde. */
@@ -215,7 +232,7 @@ export async function processarEvento(sb: SB, ws: string, canal: CanalDeEvento, 
   }
   switch (canal) {
     case 'whatsapp':
-      return await processarWhatsapp(sb, ws, body, opts)
+      return await processarWhatsappComRelay(sb, ws, body, corpo, opts)
     case 'email':
       return await processarEmail(sb, ws, body, opts)
     case 'linkedin':

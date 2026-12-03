@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from 'react'
+import { Composer } from '@/components/inbox/Composer'
 import { ConversationThread } from '@/components/inbox/ConversationThread'
 import { InboxList } from '@/components/inbox/InboxList'
 import { EmptyState, PageShell } from '@/components/layout/PageShell'
+import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useInbox } from '@/hooks/useInbox'
 import { useProspectDetail } from '@/hooks/useProspects'
@@ -9,7 +11,7 @@ import { useProspectDetail } from '@/hooks/useProspects'
 export default function Inbox() {
   const { messages, loading, error, truncated } = useInbox()
   const [selected, setSelected] = useState<string | null>(null)
-  const { interacoes, loading: loadingThread } = useProspectDetail(selected)
+  const { interacoes, estado, prospect, loading: loadingThread, reload } = useProspectDetail(selected)
   const current = messages.find((m) => m.prospect_id === selected)
   const [onlyOpen, setOnlyOpen] = useState(false)
   const conversaRef = useRef<HTMLDivElement>(null)
@@ -47,8 +49,14 @@ export default function Inbox() {
           <div ref={conversaRef} className="scroll-mt-4 rounded-lg border p-4">
             {selected ? (
               <>
-                <h2 className="mb-3 text-sm font-semibold">{current?.prospects?.nome_empresa}</h2>
+                <div className="mb-3 flex items-center gap-2">
+                  <h2 className="text-sm font-semibold">{current?.prospects?.nome_empresa}</h2>
+                  {estado?.pausa_humano ? <Badge variant="secondary">IA pausada</Badge> : null}
+                  {prospect?.status === 'perdido' ? <Badge variant="outline">Perdido no CRM</Badge> : null}
+                  {prospect?.status === 'convertido' ? <Badge variant="outline">Cliente</Badge> : null}
+                </div>
                 {loadingThread ? <p className="text-xs text-muted-foreground">Carregando…</p> : <ConversationThread interacoes={interacoes} />}
+                {prospect && !loadingThread ? <Composer prospect={prospect} interacoes={interacoes} pausada={estado?.pausa_humano === true} onChanged={reload} /> : null}
               </>
             ) : (
               <p className="text-xs text-muted-foreground">Selecione uma resposta para ver a conversa completa, em todos os canais.</p>

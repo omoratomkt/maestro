@@ -26,10 +26,16 @@ export type Database = {
         Update: { atualizado_em?: string; atualizado_por?: string | null; id?: string; instrucoes?: string; papel?: string; workspace_id?: string }
         Relationships: []
       }
+      crm_sincronizacao: {
+        Row: { atualizado_em: string; chave: string; criado_em: string; enviado_em: string | null; erro: string | null; funcao: string; id: string; payload: Json; payload_hash: string; proxima_tentativa_em: string; status: string; tentativas: number; workspace_id: string }
+        Insert: { atualizado_em?: string; chave: string; criado_em?: string; enviado_em?: string | null; erro?: string | null; funcao: string; id?: string; payload: Json; payload_hash: string; proxima_tentativa_em?: string; status?: string; tentativas?: number; workspace_id: string }
+        Update: { atualizado_em?: string; chave?: string; criado_em?: string; enviado_em?: string | null; erro?: string | null; funcao?: string; id?: string; payload?: Json; payload_hash?: string; proxima_tentativa_em?: string; status?: string; tentativas?: number; workspace_id?: string }
+        Relationships: []
+      }
       eventos_recebidos: {
-        Row: { canal: string; corpo_bruto: string | null; erro: string | null; id: string; processado_em: string | null; proxima_tentativa_em: string; recebido_em: string; resultado: string | null; status: string; tentativas: number; workspace_id: string }
-        Insert: { canal: string; corpo_bruto?: string | null; erro?: string | null; id?: string; processado_em?: string | null; proxima_tentativa_em?: string; recebido_em?: string; resultado?: string | null; status?: string; tentativas?: number; workspace_id: string }
-        Update: { canal?: string; corpo_bruto?: string | null; erro?: string | null; id?: string; processado_em?: string | null; proxima_tentativa_em?: string; recebido_em?: string; resultado?: string | null; status?: string; tentativas?: number; workspace_id?: string }
+        Row: { canal: string; corpo_bruto: string | null; erro: string | null; id: string; max_tentativas: number; processado_em: string | null; proxima_tentativa_em: string; recebido_em: string; resultado: string | null; status: string; tentativas: number; workspace_id: string }
+        Insert: { canal: string; corpo_bruto?: string | null; erro?: string | null; id?: string; max_tentativas?: number; processado_em?: string | null; proxima_tentativa_em?: string; recebido_em?: string; resultado?: string | null; status?: string; tentativas?: number; workspace_id: string }
+        Update: { canal?: string; corpo_bruto?: string | null; erro?: string | null; id?: string; max_tentativas?: number; processado_em?: string | null; proxima_tentativa_em?: string; recebido_em?: string; resultado?: string | null; status?: string; tentativas?: number; workspace_id?: string }
         Relationships: []
       }
       ia_chamadas_log: {
@@ -533,6 +539,7 @@ export type Database = {
           atualizado_em: string
           briefing: Json
           calcom_booking_id: string | null
+          crm_sem_resposta_em: string | null
           crm_lead_id: string | null
           crm_webhook_enviado: boolean | null
           crm_webhook_enviado_em: string | null
@@ -549,6 +556,7 @@ export type Database = {
           atualizado_em?: string
           briefing?: Json
           calcom_booking_id?: string | null
+          crm_sem_resposta_em?: string | null
           crm_lead_id?: string | null
           crm_webhook_enviado?: boolean | null
           crm_webhook_enviado_em?: string | null
@@ -565,6 +573,7 @@ export type Database = {
           atualizado_em?: string
           briefing?: Json
           calcom_booking_id?: string | null
+          crm_sem_resposta_em?: string | null
           crm_lead_id?: string | null
           crm_webhook_enviado?: boolean | null
           crm_webhook_enviado_em?: string | null
@@ -725,6 +734,8 @@ export type Database = {
           aguardando: string | null
           atualizado_em: string
           contexto_resumo: string | null
+          pausa_humano: boolean
+          pausa_humano_em: string | null
           id: string
           prospect_id: string
           proxima_acao_em: string | null
@@ -737,6 +748,8 @@ export type Database = {
           aguardando?: string | null
           atualizado_em?: string
           contexto_resumo?: string | null
+          pausa_humano?: boolean
+          pausa_humano_em?: string | null
           id?: string
           prospect_id: string
           proxima_acao_em?: string | null
@@ -749,6 +762,8 @@ export type Database = {
           aguardando?: string | null
           atualizado_em?: string
           contexto_resumo?: string | null
+          pausa_humano?: boolean
+          pausa_humano_em?: string | null
           id?: string
           prospect_id?: string
           proxima_acao_em?: string | null
