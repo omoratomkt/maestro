@@ -21,7 +21,16 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl --fail-with-body -sS --max-time 170 -X POST "$SUPABASE_URL/functions/v1/agent-loop" \
+          # O repositório é público, e o log também: sai só o total de cada etapa. Os detalhes ficam em Setup → Visão geral.
+          resposta=$(mktemp)
+          status=$(curl -sS --max-time 170 -o "$resposta" -w '%{http_code}' -X POST "$SUPABASE_URL/functions/v1/agent-loop" \
             -H "x-cron-secret: $CRON_SECRET" \
             -H "Content-Type: application/json" \
-            -d '{"followup": true}'
+            -d '{"followup": true}')
+          if [ "$status" != "200" ]; then
+            echo "agent-loop respondeu HTTP $status"
+            exit 1
+          fi
+          jq -c '{ia_pausada, followup, expiradas, buscas: (.buscas | length), enriquecidos: (.enriquecidos | length),
+              enviadas: ([.enviadas[] | select(.ok)] | length), nao_enviadas: ([.enviadas[] | select(.ok | not)] | length),
+              decisoes: (.decisoes | length), erros: (.erros | length), caixa: (.caixa | {olhadas, respostas, devolvidas}), duracao_ms}' "$resposta"

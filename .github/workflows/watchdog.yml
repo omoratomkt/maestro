@@ -17,5 +17,10 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          curl --fail-with-body -sS --max-time 60 "$SUPABASE_URL/functions/v1/health-check" \
-            -H "x-cron-secret: $CRON_SECRET"
+          # O repositório é público, e o log também: o texto de erros internos fica fora (veja em Setup → Visão geral).
+          resposta=$(mktemp)
+          status=$(curl -sS --max-time 60 -o "$resposta" -w '%{http_code}' "$SUPABASE_URL/functions/v1/health-check" \
+            -H "x-cron-secret: $CRON_SECRET")
+          echo "health-check respondeu HTTP $status"
+          jq -r '.problemas[]? | split(" Exemplo:")[0] | split("health-check falhou:") | if length > 1 then .[0] + "health-check falhou." else .[0] end' "$resposta"
+          [ "$status" = "200" ]
