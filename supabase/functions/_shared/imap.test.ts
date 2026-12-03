@@ -59,7 +59,7 @@ Deno.test('login recusado vira erro com o motivo, sem a senha', async () => {
 })
 
 Deno.test('servidor mudo estoura o prazo em vez de travar', async () => {
-  let travar: number | undefined
+  let travar: ReturnType<typeof setTimeout> | undefined
   const mudo: Canal = { read: () => new Promise((r) => (travar = setTimeout(() => r(null), 60))), write: (p) => Promise.resolve(p.length), close: () => {} }
   await assertRejects(() => new Imap(mudo, 10).comando('NOOP'), Error, 'não respondeu a tempo')
   await new Promise((r) => setTimeout(r, 70))

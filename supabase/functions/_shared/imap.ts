@@ -22,7 +22,7 @@ export const dataImap = (d: Date): string => `${String(d.getUTCDate()).padStart(
 const base64 = (s: string): string => btoa(String.fromCharCode(...new TextEncoder().encode(s)))
 
 async function comPrazo<T>(promessa: Promise<T>, ms: number, aoEstourar: () => void): Promise<T> {
-  let relogio: number | undefined
+  let relogio: ReturnType<typeof setTimeout> | undefined
   const limite = new Promise<never>((_, rejeitar) => {
     relogio = setTimeout(() => {
       aoEstourar()
