@@ -3,6 +3,7 @@
 import { caixaDe, devolvidos, ehAvisoDeEntrega, ehRespostaAutomatica, htmlParaTexto, type Caixa, type Mensagem, textoDaResposta } from './caixa.ts'
 import { getCredentials } from './credentials.ts'
 import { executarEvento, registrarEvento } from './eventos.ts'
+import { abrirImap, type Imap } from './imap.ts'
 import { notificar } from './notify.ts'
 import { suprimir } from './suppression.ts'
 import { errMessage, type SB } from './util.ts'
@@ -24,14 +25,7 @@ async function transporte(c: Caixa) {
   })
 }
 
-async function imap(c: Caixa) {
-  const { ImapFlow } = await import('npm:imapflow@1')
-  const cliente = new ImapFlow({ host: c.imap_host, port: c.imap_port, secure: true, auth: { user: c.email, pass: c.senha }, logger: false, connectionTimeout: 15_000, socketTimeout: 30_000 })
-  // Sem este ouvinte, uma queda de conexão derruba a função inteira.
-  cliente.on('error', (e: unknown) => console.error('imap', errMessage(e)))
-  await cliente.connect()
-  return cliente
-}
+const entrarNaCaixa = (c: Caixa): Promise<Imap> => abrirImap({ host: c.imap_host, port: c.imap_port, usuario: c.email, senha: c.senha })
 
 export async function enviarPelaCaixa(c: Caixa, m: Mensagem): Promise<void> {
   const t = await transporte(c)
@@ -54,8 +48,8 @@ export async function testarCaixa(sb: SB, workspace_id: string): Promise<{ ok: b
     falhas.push(`envio (${c.smtp_host}:${c.smtp_port}): ${errMessage(e)}`)
   }
   try {
-    const i = await imap(c)
-    await i.logout()
+    const i = await entrarNaCaixa(c)
+    await i.sair()
   } catch (e) {
     falhas.push(`leitura (${c.imap_host}:${c.imap_port}): ${errMessage(e)}`)
   }
@@ -106,62 +100,55 @@ async function tratarDevolucao(sb: SB, ws: string, fonte: string): Promise<numbe
 
 async function lerUma(sb: SB, ws: string, c: Caixa, rel: RelatorioCaixa, temTempo: () => boolean) {
   const { default: PostalMime } = await import('npm:postal-mime@2')
-  const cliente = await imap(c)
+  const cliente = await entrarNaCaixa(c)
   try {
-    const trava = await cliente.getMailboxLock('INBOX', { readOnly: true })
-    try {
-      const uids = await cliente.search({ since: new Date(Date.now() - DIAS_DE_LEITURA * 86400e3) }, { uid: true })
-      if (!uids || !uids.length) return
-      // Primeiro só os cabeçalhos; o conteúdo é baixado apenas do que é conversa do Maestro.
-      const lista: any[] = []
-      for await (const m of cliente.fetch(uids, { uid: true, envelope: true, headers: ['in-reply-to', 'references', 'auto-submitted', 'x-autoreply', 'x-autorespond', 'precedence'] }, { uid: true })) lista.push(m)
+    await cliente.abrirEntrada()
+    const uids = await cliente.buscarDesde(new Date(Date.now() - DIAS_DE_LEITURA * 86400e3))
+    if (!uids.length) return
+    // Primeiro só os cabeçalhos; o conteúdo é baixado apenas do que é conversa do Maestro.
+    const lista = await cliente.cabecalhos(uids)
 
-      for (const m of lista) {
-        if (!temTempo()) break
-        rel.olhadas++
-        const remetente = String(m.envelope?.from?.[0]?.address ?? '').toLowerCase()
-        const message_id: string = m.envelope?.messageId ?? `imap:${c.email}:${m.uid}`
-        if (!remetente || remetente === c.email) continue
-        const cabecalhos = m.headers ? new TextDecoder().decode(m.headers) : ''
-        const baixar = async (): Promise<string> => {
-          const r: any = await cliente.fetchOne(String(m.uid), { source: { maxLength: MAX_BYTES } }, { uid: true })
-          return r?.source ? new TextDecoder().decode(r.source) : ''
-        }
-        if (ehAvisoDeEntrega(remetente)) {
-          rel.devolvidas += await tratarDevolucao(sb, ws, await baixar())
-          continue
-        }
-        const referencias = ids(cabecalhos)
-        const lead_email = await deQuem(sb, ws, referencias, remetente)
-        if (!lead_email || (await jaTratada(sb, ws, message_id))) continue
-        if (ehRespostaAutomatica(cabecalhos)) {
-          rel.automaticas++
-          continue
-        }
-        const lida = await PostalMime.parse(await baixar())
-        const texto = textoDaResposta(lida.text || htmlParaTexto(lida.html ?? ''))
-        const evento = await registrarEvento(
-          sb,
-          ws,
-          'email',
-          JSON.stringify({
-            event_type: 'caixa_reply',
-            lead_email,
-            from: remetente,
-            reply_text: texto || '[mensagem sem texto]',
-            message_id,
-            reply_subject: m.envelope?.subject ?? '',
-            references: referencias.join(' '),
-          }),
-        )
-        await executarEvento(sb, evento)
-        rel.respostas++
+    for (const [uid, bytes] of lista) {
+      if (!temTempo()) break
+      rel.olhadas++
+      const cabecalhos = new TextDecoder().decode(bytes)
+      const topo = await PostalMime.parse(cabecalhos)
+      const remetente = String(topo.from?.address ?? '').toLowerCase()
+      const message_id: string = topo.messageId ?? `imap:${c.email}:${uid}`
+      if (!remetente || remetente === c.email) continue
+      const baixar = () => cliente.mensagem(uid, MAX_BYTES)
+      if (ehAvisoDeEntrega(remetente)) {
+        rel.devolvidas += await tratarDevolucao(sb, ws, await baixar())
+        continue
       }
-    } finally {
-      trava.release()
+      const referencias = ids(`${topo.references ?? ''} ${topo.inReplyTo ?? ''}`)
+      const lead_email = await deQuem(sb, ws, referencias, remetente)
+      if (!lead_email || (await jaTratada(sb, ws, message_id))) continue
+      if (ehRespostaAutomatica(cabecalhos)) {
+        rel.automaticas++
+        continue
+      }
+      const lida = await PostalMime.parse(await baixar())
+      const texto = textoDaResposta(lida.text || htmlParaTexto(lida.html ?? ''))
+      const evento = await registrarEvento(
+        sb,
+        ws,
+        'email',
+        JSON.stringify({
+          event_type: 'caixa_reply',
+          lead_email,
+          from: remetente,
+          reply_text: texto || '[mensagem sem texto]',
+          message_id,
+          reply_subject: topo.subject ?? '',
+          references: referencias.join(' '),
+        }),
+      )
+      await executarEvento(sb, evento)
+      rel.respostas++
     }
   } finally {
-    await cliente.logout().catch(() => {})
+    await cliente.sair()
   }
 }
 
