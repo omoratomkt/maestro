@@ -36,6 +36,19 @@ async function comPrazo<T>(promessa: Promise<T>, ms: number, aoEstourar: () => v
   }
 }
 
+/** Data em que o servidor recebeu a mensagem (INTERNALDATE: "04-Dec-2026 16:36:00 -0300"). Diferente do cabeçalho Date, não vem do remetente. */
+export function dataRecebida(resposta: string): Date | null {
+  const m = resposta.match(/\bINTERNALDATE "\s*(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{2}:\d{2}:\d{2} [+-]\d{4})"/i)
+  if (!m) return null
+  const d = new Date(`${m[1]} ${m[2]} ${m[3]} ${m[4]}`)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+export interface Cabecalho {
+  bytes: Uint8Array
+  recebidaEm: Date | null
+}
+
 export class Imap {
   private sobra: Uint8Array = new Uint8Array(0)
   private n = 0
@@ -140,21 +153,21 @@ export class Imap {
     return r.flatMap((x) => (/^\* SEARCH\b/i.test(x.texto) ? (x.texto.slice(8).match(/\d+/g) ?? []).map(Number) : []))
   }
 
-  private async buscar(uids: string, parte: string): Promise<Map<number, Uint8Array>> {
-    const achados = new Map<number, Uint8Array>()
+  private async buscar(uids: string, parte: string): Promise<Map<number, Cabecalho>> {
+    const achados = new Map<number, Cabecalho>()
     for (const r of await this.comando(`UID FETCH ${uids} (UID ${parte})`)) {
       const uid = r.texto.match(/^\* \d+ FETCH \(.*?\bUID (\d+)/i)?.[1]
-      if (uid && r.literais[0]) achados.set(Number(uid), r.literais[0])
+      if (uid && r.literais[0]) achados.set(Number(uid), { bytes: r.literais[0], recebidaEm: dataRecebida(r.texto) })
     }
     return achados
   }
 
-  cabecalhos(uids: number[]): Promise<Map<number, Uint8Array>> {
-    return this.buscar(uids.join(','), 'BODY.PEEK[HEADER]')
+  cabecalhos(uids: number[]): Promise<Map<number, Cabecalho>> {
+    return this.buscar(uids.join(','), 'INTERNALDATE BODY.PEEK[HEADER]')
   }
 
   async mensagem(uid: number, maximo: number): Promise<string> {
-    const bytes = (await this.buscar(String(uid), `BODY.PEEK[]<0.${maximo}>`)).get(uid)
+    const bytes = (await this.buscar(String(uid), `BODY.PEEK[]<0.${maximo}>`)).get(uid)?.bytes
     return bytes ? new TextDecoder().decode(bytes) : ''
   }
 

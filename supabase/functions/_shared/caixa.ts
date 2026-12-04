@@ -87,6 +87,22 @@ const INICIO_DA_CITACAO = [
   /^\s*(em|on)\s.{0,200}(escreveu|wrote)\s*:\s*$/i,
 ]
 
+// Assinaturas que o aplicativo de email acrescenta sozinho. Só a linha inteira: frase escrita pela pessoa fica.
+const ASSINATURA_DE_APARELHO = [
+  /^\s*(obter o|baixe o|get) outlook (para|for) (ios|android)\s*(<[^>]*>)?\s*$/i,
+  /^\s*(enviado|enviada) (do|de|pelo|a partir do) (meu )?(iphone|ipad|celular|smartphone|samsung[\w ]{0,30}|galaxy[\w ]{0,30}|outlook (para|for) (ios|android))\.?\s*(<[^>]*>)?\s*$/i,
+  /^\s*sent from (my )?(iphone|ipad|mobile|samsung[\w ]{0,30}|galaxy[\w ]{0,30}|outlook (for )?(ios|android))\.?\s*(<[^>]*>)?\s*$/i,
+]
+
+/** Folga para diferença de relógio entre o nosso servidor e o da caixa. */
+const FOLGA_RELOGIO_MS = 2 * 60e3
+
+/** Escrita antes de procurarmos a pessoa: não pode ser resposta a nós. Sem data confiável, a mensagem é aceita. */
+export function anteriorAoContato(recebidaEm: Date | null, primeiroEnvio: string | null | undefined): boolean {
+  const envio = primeiroEnvio ? new Date(primeiroEnvio).getTime() : NaN
+  return Boolean(recebidaEm) && Number.isFinite(envio) && recebidaEm!.getTime() < envio - FOLGA_RELOGIO_MS
+}
+
 function comecaCitacao(linhas: string[], i: number): boolean {
   const l = linhas[i]
   if (/^\s*>/.test(l)) return true
@@ -107,7 +123,7 @@ export function limparCitacao(texto: string): string {
   let uteis = corte < 0 ? linhas : linhas.slice(0, corte)
   // Resposta escrita embaixo ou no meio da citação: fica com tudo que não é citado.
   if (!uteis.join('').trim()) uteis = linhas.filter((l, i) => !comecaCitacao(linhas, i))
-  return uteis.filter((l) => !l.includes(LINHA_SAIDA)).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  return uteis.filter((l) => !l.includes(LINHA_SAIDA) && !ASSINATURA_DE_APARELHO.some((r) => r.test(l))).join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
 /** "sair" na primeira linha vale mesmo com uma assinatura longa embaixo. */
