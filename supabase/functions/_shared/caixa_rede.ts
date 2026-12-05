@@ -1,6 +1,6 @@
 // deno-lint-ignore-file no-explicit-any
 // Conexão com a caixa própria. As bibliotecas são carregadas só na hora do uso, para não pesar nas funções que não mexem com email.
-import { caixaDe, devolvidos, ehAvisoDeEntrega, ehRespostaAutomatica, htmlParaTexto, type Caixa, type Mensagem, textoDaResposta } from './caixa.ts'
+import { anteriorAoContato, caixaDe, devolvidos, ehAvisoDeEntrega, ehRespostaAutomatica, htmlParaTexto, type Caixa, type Mensagem, textoDaResposta } from './caixa.ts'
 import { getCredentials } from './credentials.ts'
 import { executarEvento, registrarEvento } from './eventos.ts'
 import { abrirImap, type Imap } from './imap.ts'
@@ -66,17 +66,22 @@ export interface RelatorioCaixa {
 
 const ids = (texto: string): string[] => texto.match(/<[^<>\s]+>/g) ?? []
 
-/** Prospect para quem NÓS enviamos email: primeiro pelo fio da conversa, depois pelo endereço de quem escreveu. */
-async function deQuem(sb: SB, ws: string, referencias: string[], remetente: string): Promise<string | null> {
-  const enviados = () => sb.from('prospect_interacoes').select('prospects!inner(email, workspace_id)').eq('canal', 'email').eq('direcao', 'out').eq('prospects.workspace_id', ws)
+/**
+ * Prospect para quem NÓS enviamos email: primeiro pelo fio da conversa, depois pelo endereço de quem escreveu.
+ * Pelo endereço, só vale o que chegou depois do primeiro envio (a leitura olha dias para trás).
+ */
+export async function deQuem(sb: SB, ws: string, referencias: string[], remetente: string, recebidaEm: Date | null = null): Promise<string | null> {
+  const enviados = () => sb.from('prospect_interacoes').select('enviado_em, prospects!inner(email, workspace_id)').eq('canal', 'email').eq('direcao', 'out').eq('prospects.workspace_id', ws)
   if (referencias.length) {
     const { data } = await enviados().in('metadata->>email_message_id', referencias.slice(-20)).limit(1)
     const email = (data?.[0] as any)?.prospects?.email
     if (email) return email
   }
   // "_" e "%" são curingas no ilike: escapados para o endereço valer ao pé da letra.
-  const { data } = await enviados().ilike('prospects.email', remetente.replace(/[\\%_]/g, '\\$&')).limit(1)
-  return (data?.[0] as any)?.prospects?.email ?? null
+  const { data } = await enviados().ilike('prospects.email', remetente.replace(/[\\%_]/g, '\\$&')).order('enviado_em', { ascending: true }).limit(1)
+  const primeiro = data?.[0] as any
+  if (!primeiro || anteriorAoContato(recebidaEm, primeiro.enviado_em)) return null
+  return primeiro.prospects?.email ?? null
 }
 
 async function jaTratada(sb: SB, ws: string, message_id: string): Promise<boolean> {
@@ -108,7 +113,7 @@ async function lerUma(sb: SB, ws: string, c: Caixa, rel: RelatorioCaixa, temTemp
     // Primeiro só os cabeçalhos; o conteúdo é baixado apenas do que é conversa do Maestro.
     const lista = await cliente.cabecalhos(uids)
 
-    for (const [uid, bytes] of lista) {
+    for (const [uid, { bytes, recebidaEm }] of lista) {
       if (!temTempo()) break
       rel.olhadas++
       const cabecalhos = new TextDecoder().decode(bytes)
@@ -122,7 +127,7 @@ async function lerUma(sb: SB, ws: string, c: Caixa, rel: RelatorioCaixa, temTemp
         continue
       }
       const referencias = ids(`${topo.references ?? ''} ${topo.inReplyTo ?? ''}`)
-      const lead_email = await deQuem(sb, ws, referencias, remetente)
+      const lead_email = await deQuem(sb, ws, referencias, remetente, recebidaEm)
       if (!lead_email || (await jaTratada(sb, ws, message_id))) continue
       if (ehRespostaAutomatica(cabecalhos)) {
         rel.automaticas++

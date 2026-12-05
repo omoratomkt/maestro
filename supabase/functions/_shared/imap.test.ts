@@ -1,5 +1,5 @@
 import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1'
-import { type Canal, dataImap, Imap } from './imap.ts'
+import { type Canal, dataImap, dataRecebida, Imap } from './imap.ts'
 
 /** Servidor de mentira: a cada comando recebido, devolve a próxima resposta, em pedaços pequenos. */
 function servidor(respostas: ((marca: string) => string)[]) {
@@ -36,7 +36,7 @@ Deno.test('entra, busca e lê cabeçalhos com acento sem marcar como lido', asyn
     (m) => `${m} OK logado\r\n`,
     (m) => `* 3 EXISTS\r\n${m} OK [READ-ONLY]\r\n`,
     (m) => `* SEARCH 41 42\r\n${m} OK\r\n`,
-    (m) => `* 1 FETCH (UID 41 BODY[HEADER] ${literal(cabecalho)})\r\n* 2 FETCH (UID 42 BODY[HEADER] ${literal('A: b\r\n\r\n')} FLAGS ())\r\n${m} OK\r\n`,
+    (m) => `* 1 FETCH (UID 41 INTERNALDATE "04-Dec-2026 16:36:00 -0300" BODY[HEADER] ${literal(cabecalho)})\r\n* 2 FETCH (UID 42 BODY[HEADER] ${literal('A: b\r\n\r\n')} INTERNALDATE " 4-Dec-2026 09:00:00 +0000")\r\n${m} OK\r\n`,
     (m) => `* 1 FETCH (UID 41 BODY[]<0> ${literal(cabecalho + 'Olá\r\n')})\r\n${m} OK\r\n`,
   ])
   const i = new Imap(s.canal)
@@ -44,12 +44,14 @@ Deno.test('entra, busca e lê cabeçalhos com acento sem marcar como lido', asyn
   await i.abrirEntrada()
   assertEquals(await i.buscarDesde(new Date('2026-12-01T00:00:00Z')), [41, 42])
   const topo = await i.cabecalhos([41, 42])
-  assertEquals(new TextDecoder().decode(topo.get(41)), cabecalho)
+  assertEquals(new TextDecoder().decode(topo.get(41)?.bytes), cabecalho)
+  assertEquals([41, 42].map((u) => topo.get(u)?.recebidaEm?.toISOString()), ['2026-12-04T19:36:00.000Z', '2026-12-04T09:00:00.000Z'])
+  assertEquals(dataRecebida('* 1 FETCH (UID 1)'), null)
   assertEquals([...topo.keys()], [41, 42])
   assert((await i.mensagem(41, 1000)).endsWith('Olá\r\n'))
   assert(s.recebidos[0].startsWith('m1 AUTHENTICATE PLAIN '))
   assertEquals(s.recebidos[1], 'm2 EXAMINE INBOX')
-  assertEquals(s.recebidos[3], 'm4 UID FETCH 41,42 (UID BODY.PEEK[HEADER])')
+  assertEquals(s.recebidos[3], 'm4 UID FETCH 41,42 (UID INTERNALDATE BODY.PEEK[HEADER])')
 })
 
 Deno.test('login recusado vira erro com o motivo, sem a senha', async () => {

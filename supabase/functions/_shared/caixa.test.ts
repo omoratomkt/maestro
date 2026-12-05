@@ -1,5 +1,6 @@
 import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1'
-import { caixaDe, devolvidos, ehRespostaAutomatica, htmlParaTexto, limparCitacao, LINHA_SAIDA, montarEmail, textoDaResposta } from './caixa.ts'
+import { anteriorAoContato, caixaDe, devolvidos, ehRespostaAutomatica, htmlParaTexto, limparCitacao, LINHA_SAIDA, montarEmail, textoDaResposta } from './caixa.ts'
+import { deQuem } from './caixa_rede.ts'
 import { ERRO_LIMITE, ERRO_RITMO, executeAction } from './execute.ts'
 import { limiteDiario } from './limites.ts'
 import { memSb } from './mem_sb.ts'
@@ -103,4 +104,26 @@ Deno.test('resposta lida da caixa pedindo para sair entra na supressão', async 
   await processarEmail(sb, 'ws-caixa-3', { event_type: 'caixa_reply', lead_email: 'contato@assoc.org', from: 'contato@assoc.org', reply_text: 'sair', message_id: '<9@y>', reply_subject: 'Re: Parceria' }, {})
   assertEquals(db.supressoes.map((s: { valor: string }) => s.valor), ['contato@assoc.org'])
   assertEquals(db.prospect_interacoes[0].metadata.email_message_id, '<9@y>')
+})
+
+Deno.test('assinatura automática do celular não entra no texto; frase da pessoa fica', () => {
+  assertEquals(textoDaResposta('Claro! Quero saber mais!\n\nObter o Outlook para iOS<https://aka.ms/o0ukef>'), 'Claro! Quero saber mais!')
+  for (const a of ['Enviado do meu iPhone', 'Sent from my iPhone', 'Enviado do meu Galaxy S24', 'Get Outlook for Android']) assertEquals(limparCitacao(`Pode ser.\n\n${a}`), 'Pode ser.')
+  assertEquals(limparCitacao('Enviado do meu iPhone o contrato, pode conferir?'), 'Enviado do meu iPhone o contrato, pode conferir?')
+  assert(ehOptOut(textoDaResposta('sair\n\nEnviado do meu iPhone')))
+})
+
+Deno.test('email que chegou antes do primeiro contato não conta como resposta', async () => {
+  const envio = '2026-12-04T19:36:00Z'
+  assert(anteriorAoContato(new Date('2026-12-03T12:00:00Z'), envio))
+  assert(!anteriorAoContato(new Date('2026-12-04T19:35:00Z'), envio)) // dentro da folga de relógio
+  assert(!anteriorAoContato(new Date('2026-12-04T19:38:00Z'), envio))
+  assert(!anteriorAoContato(null, envio))
+
+  const linha = (id: string, enviado_em: string, message: string) => ({ id, canal: 'email', direcao: 'out', enviado_em, metadata: { email_message_id: message }, prospects: { email: 'contato@assoc.org', workspace_id: 'w' } })
+  const { sb } = memSb({ prospect_interacoes: [linha('i2', '2026-12-06T12:00:00Z', '<2@x>'), linha('i1', envio, '<1@x>')] })
+  const quem = (refs: string[], quando: string) => deQuem(sb, 'w', refs, 'contato@assoc.org', new Date(quando))
+  assertEquals(await quem([], '2026-12-03T12:00:00Z'), null)
+  assertEquals(await quem([], '2026-12-05T12:00:00Z'), 'contato@assoc.org') // vale o primeiro envio, não o último
+  assertEquals(await quem(['<1@x>'], '2026-12-03T12:00:00Z'), 'contato@assoc.org') // respondeu no nosso fio: é resposta
 })
