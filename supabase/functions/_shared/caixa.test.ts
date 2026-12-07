@@ -40,6 +40,17 @@ Deno.test('resposta vai para quem escreveu, no fio, sem rodapé de saída', () =
   assert(!m.text.includes(LINHA_SAIDA))
 })
 
+Deno.test('assinatura em HTML: o corpo é escapado, a porta de saída continua e o texto puro segue junto', () => {
+  const comHtml = caixaDe({ email: 'a@exemplo.com', senha: 'x', assinatura: 'Arthur', assinatura_html: '<table><tr><td>Arthur</td></tr></table>' })
+  const m = montarEmail(comHtml, { para: 'p@assoc.org', assunto: 'Parceria', corpo: 'Olá <b>.\nTudo bem?' })
+  assert(m.html?.includes('Olá &lt;b&gt;.<br>Tudo bem?'))
+  assert(m.html?.includes('<table><tr><td>Arthur</td></tr></table>'))
+  assert(m.html?.includes('responder &quot;sair&quot;'))
+  assert(m.text.includes(`Arthur\n\n${LINHA_SAIDA}`))
+  assert(!montarEmail(comHtml, { para: 'p@assoc.org', assunto: null, corpo: 'Ok.', resposta: { email_message_id: '<2@y>', subject: 'Parceria' } }).html?.includes('sair'))
+  assertEquals(montarEmail(caixa, { para: 'p@assoc.org', assunto: 'Parceria', corpo: 'Olá.' }).html, undefined)
+})
+
 Deno.test('a nossa frase de saída citada não descadastra quem respondeu com interesse', () => {
   const texto = textoDaResposta(`Tenho interesse, vamos conversar.${citado}`)
   assertEquals(texto, 'Tenho interesse, vamos conversar.')

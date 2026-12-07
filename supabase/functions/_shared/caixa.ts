@@ -14,6 +14,8 @@ export interface Caixa {
   senha: string
   nome: string
   assinatura: string
+  /** Assinatura com formatação (logo, cores, links). Quando existe, o email sai também em HTML; a de texto fica para quem não exibe HTML. */
+  assinaturaHtml: string
   smtp_host: string
   smtp_port: number
   imap_host: string
@@ -28,6 +30,7 @@ export function caixaDe(c: Record<string, string>): Caixa {
     senha: c.senha,
     nome: (c.nome_remetente ?? '').trim(),
     assinatura: (c.assinatura ?? '').trim(),
+    assinaturaHtml: (c.assinatura_html ?? '').trim(),
     smtp_host: c.smtp_host?.trim() || PADRAO_CAIXA.smtp_host,
     smtp_port: Number(c.smtp_port) || PADRAO_CAIXA.smtp_port,
     imap_host: c.imap_host?.trim() || PADRAO_CAIXA.imap_host,
@@ -49,6 +52,7 @@ export interface Mensagem {
   to: string
   subject: string
   text: string
+  html?: string
   messageId: string
   inReplyTo?: string
   references?: string
@@ -56,6 +60,15 @@ export interface Mensagem {
 }
 
 const comRe = (s: string) => (/^re:/i.test(s) ? s : `Re: ${s}`)
+
+const escapar = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+/** O corpo é sempre texto (escrito pelo agente ou pelo operador); só a assinatura, que vem da configuração, entra como HTML. */
+function emHtml(corpo: string, assinaturaHtml: string, linhaSaida: string): string {
+  const texto = escapar(corpo).replace(/\r?\n/g, '<br>')
+  const saida = linhaSaida ? `<div style="margin-top:16px;font-size:12px;color:#777777;">${escapar(linhaSaida)}</div>` : ''
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;">${texto}</div><div style="margin-top:20px;">${assinaturaHtml}</div>${saida}`
+}
 
 export function montarEmail(
   caixa: Caixa,
@@ -75,6 +88,7 @@ export function montarEmail(
     to: (m.resposta?.from || m.para).trim(),
     subject,
     text: partes.join('\n\n'),
+    ...(caixa.assinaturaHtml ? { html: emHtml(m.corpo.trim(), caixa.assinaturaHtml, m.resposta ? '' : LINHA_SAIDA) } : {}),
     messageId: `<${m.id ?? crypto.randomUUID()}@${dominio}>`,
     ...(fio?.email_message_id ? { inReplyTo: fio.email_message_id, references } : {}),
     headers: m.resposta ? {} : { 'List-Unsubscribe': `<mailto:${caixa.email}?subject=sair>` },
