@@ -146,8 +146,8 @@ async function sendEmailCaixa(sb: SB, s: SendInput, para: string): Promise<SendR
     resposta: s.ultimaRespostaEmail?.email_message_id ? s.ultimaRespostaEmail : null,
     envioAnterior: s.ultimoEnvioEmail?.email_message_id ? s.ultimoEnvioEmail : null,
   })
-  await enviarPelaCaixa(caixa, m)
-  return { provider: 'email_caixa', message_id: m.messageId, metadata: { email_message_id: m.messageId, subject: m.subject, references: m.references, para: m.to } }
+  const { copia } = await enviarPelaCaixa(caixa, m)
+  return { provider: 'email_caixa', message_id: m.messageId, metadata: { email_message_id: m.messageId, subject: m.subject, references: m.references, para: m.to, copia_enviados: copia } }
 }
 
 async function sendEmail(sb: SB, s: SendInput): Promise<SendResult> {

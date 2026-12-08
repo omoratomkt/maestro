@@ -54,6 +54,31 @@ Deno.test('entra, busca e lê cabeçalhos com acento sem marcar como lido', asyn
   assertEquals(s.recebidos[3], 'm4 UID FETCH 41,42 (UID INTERNALDATE BODY.PEEK[HEADER])')
 })
 
+const lista = (m: string) => `* LIST (\\HasNoChildren) "/" "INBOX"\r\n* LIST (\\HasNoChildren \\Sent) "/" "Sent"\r\n${m} OK\r\n`
+
+Deno.test('guarda a cópia na pasta de enviados, com o tamanho em bytes', async () => {
+  const bruto = 'Message-ID: <1@x>\r\n\r\nOlá\r\n'
+  const s = servidor([
+    lista,
+    (m) => `${m} OK [READ-ONLY]\r\n`,
+    (m) => `* SEARCH\r\n${m} OK\r\n`,
+    () => '+ pode mandar\r\n',
+    () => 'm4 OK APPEND completed\r\n',
+  ])
+  await new Imap(s.canal).guardarEnviado('<1@x>', bruto)
+  assertEquals(s.recebidos[1], 'm2 EXAMINE "Sent"')
+  assertEquals(s.recebidos[3], `m4 APPEND "Sent" (\\Seen) {${new TextEncoder().encode(bruto).length}}`)
+  assertEquals(s.recebidos[4], bruto.trimEnd())
+})
+
+Deno.test('não duplica se o servidor já guardou, e avisa quando não há pasta de enviados', async () => {
+  const s = servidor([lista, (m) => `${m} OK\r\n`, (m) => `* SEARCH 7\r\n${m} OK\r\n`])
+  await new Imap(s.canal).guardarEnviado('<1@x>', 'x')
+  assertEquals(s.recebidos.length, 3)
+  const semPasta = servidor([(m) => `* LIST (\\HasNoChildren) "/" "INBOX"\r\n${m} OK\r\n`])
+  await assertRejects(() => new Imap(semPasta.canal).guardarEnviado('<1@x>', 'x'), Error, 'pasta de enviados')
+})
+
 Deno.test('login recusado vira erro com o motivo, sem a senha', async () => {
   const i = new Imap(servidor([(m) => `${m} NO [AUTHENTICATIONFAILED] senha errada\r\n`]).canal)
   const e = await assertRejects(() => i.entrar('a@exemplo.com', 'segredo123'), Error, 'AUTHENTICATIONFAILED')
