@@ -171,6 +171,27 @@ export class Imap {
     return bytes ? new TextDecoder().decode(bytes) : ''
   }
 
+  /** Pasta de enviados da conta: a que o servidor marca como \Sent ou, sem a marca, um nome conhecido. */
+  async pastaEnviados(): Promise<string | null> {
+    const pastas = (await this.comando('LIST "" "*"')).flatMap((r) => {
+      const m = r.texto.match(/^\* LIST \(([^)]*)\) (?:"[^"]*"|NIL) (.+)$/i)
+      return m ? [{ marcas: m[1], nome: m[2].trim().replace(/^"(.*)"$/, '$1') }] : []
+    })
+    const marcada = pastas.find((p) => /\\Sent\b/i.test(p.marcas))
+    return (marcada ?? pastas.find((p) => /^(inbox[./])?(sent( items| messages)?|enviad[oa]s|itens enviados)$/i.test(p.nome)))?.nome ?? null
+  }
+
+  /** Guarda nos enviados a mensagem que acabou de sair. Se o servidor já tiver guardado sozinho, não duplica. */
+  async guardarEnviado(messageId: string, bruto: string) {
+    const pasta = await this.pastaEnviados()
+    if (!pasta) throw new Error('a pasta de enviados não foi encontrada')
+    const nome = `"${pasta.replace(/["\\]/g, '\\$&')}"`
+    await this.comando(`EXAMINE ${nome}`)
+    const achadas = await this.comando(`UID SEARCH HEADER Message-ID "${messageId.replace(/["\\\r\n]/g, '')}"`)
+    if (achadas.some((x) => /^\* SEARCH\s+\d/i.test(x.texto))) return
+    await this.comando(`APPEND ${nome} (\\Seen) {${new TextEncoder().encode(bruto).length}}`, bruto)
+  }
+
   async sair() {
     try {
       await this.comando('LOGOUT')

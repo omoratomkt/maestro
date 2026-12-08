@@ -27,12 +27,40 @@ async function transporte(c: Caixa) {
 
 const entrarNaCaixa = (c: Caixa): Promise<Imap> => abrirImap({ host: c.imap_host, port: c.imap_port, usuario: c.email, senha: c.senha })
 
-export async function enviarPelaCaixa(c: Caixa, m: Mensagem): Promise<void> {
+/** A mensagem como ela vai para o servidor, para guardar uma cópia fiel. */
+export async function mensagemBruta(m: Mensagem & { date: Date }): Promise<string> {
+  const { default: nodemailer } = await import('npm:nodemailer@7')
+  const montada = await nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' }).sendMail(m)
+  // O servidor só aceita linhas terminadas em CRLF.
+  return new TextDecoder().decode(montada.message as Uint8Array).replace(/\r?\n/g, '\r\n')
+}
+
+async function guardarNosEnviados(c: Caixa, m: Mensagem & { date: Date }): Promise<void> {
+  const bruto = await mensagemBruta(m)
+  const imap = await entrarNaCaixa(c)
+  try {
+    await imap.guardarEnviado(m.messageId, bruto)
+  } finally {
+    await imap.sair()
+  }
+}
+
+/** Envia e guarda uma cópia na pasta de enviados. "copia" diz se a cópia foi guardada. */
+export async function enviarPelaCaixa(c: Caixa, m: Mensagem): Promise<{ copia: boolean }> {
+  const email = { ...m, date: new Date() }
   const t = await transporte(c)
   try {
-    await t.sendMail(m)
+    await t.sendMail(email)
   } finally {
     t.close()
+  }
+  // Daqui em diante o email já saiu: falha na cópia não pode virar falha de envio, senão ele seria mandado de novo.
+  try {
+    await guardarNosEnviados(c, email)
+    return { copia: true }
+  } catch (e) {
+    console.error(`cópia nos enviados não guardada: ${errMessage(e)}`)
+    return { copia: false }
   }
 }
 
